@@ -6,7 +6,7 @@ use ruff_python_ast::{
 };
 use ruff_text_size::Ranged;
 
-use super::{Encoder, WriteKey};
+use super::{Encoder, ExpressionMode, WriteKey};
 
 impl WriteKey for Number {
     fn write(&self, out: &mut Encoder<'_>) {
@@ -93,7 +93,17 @@ impl WriteKey for ExprBytesLiteral {
 
 impl WriteKey for ExprStringLiteral {
     fn write(&self, out: &mut Encoder<'_>) {
-        if let [part] = self.value.as_slice()
+        let parts = self.value.as_slice();
+        if matches!(out.expression_mode, ExpressionMode::StringizedAnnotation) {
+            // CPython unparses a string constant with a `u` only when its
+            // first token starts with lowercase `u`. This is independent of
+            // the decoded value and ignores all later concatenated prefixes.
+            parts
+                .first()
+                .is_some_and(|part| out.source[part.range].starts_with('u'))
+                .write(out);
+        }
+        if let [part] = parts
             && !part.as_str().contains('\u{fffd}')
         {
             part.as_str().write(out);

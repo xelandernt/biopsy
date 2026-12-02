@@ -52,6 +52,7 @@ enum Declaration {
 #[derive(Clone, Copy, Eq, PartialEq)]
 enum Access {
     Bind,
+    Augment,
     Parameter,
     Load,
     Delete,
@@ -242,7 +243,10 @@ impl<'a> Builder<'a> {
             }
         }
         let block = &mut self.scopes[scope];
-        if matches!(access, Access::Bind | Access::Parameter | Access::Delete) {
+        if matches!(
+            access,
+            Access::Bind | Access::Augment | Access::Parameter | Access::Delete
+        ) {
             let binding = block.bindings.entry(name.clone()).or_insert((offset, 0));
             binding.0 = binding.0.min(offset);
         }
@@ -563,8 +567,25 @@ impl<'a> Visitor<'a> for Builder<'a> {
                 self.resolved_annotation(&node.value);
                 self.current = outer;
             }
+            ast::Stmt::AugAssign(node) => {
+                if let ast::Expr::Name(target) = node.target.as_ref() {
+                    self.site(
+                        self.current,
+                        target.id.as_str(),
+                        target.start().to_usize(),
+                        Access::Augment,
+                    );
+                } else {
+                    self.visit_expr(&node.target);
+                }
+                self.visit_expr(&node.value);
+            }
             ast::Stmt::AnnAssign(node) => {
-                self.visit_expr(&node.target);
+                // A parenthesized bare name without a value is neither read
+                // nor bound. Complex targets can still evaluate subexpressions.
+                if node.simple || node.value.is_some() || !node.target.is_name_expr() {
+                    self.visit_expr(&node.target);
+                }
                 // Function-local annotated assignments do not evaluate the
                 // annotation. Retain its exact structural names, without
                 // treating names in it as runtime references or binders.
@@ -757,15 +778,17 @@ impl<'a> Builder<'a> {
                 Target::Global
             };
             let scope = &self.scopes[site.scope];
-            let dynamic_class = site.access == Access::Load
-                && if scope.kind == Kind::Class {
-                    scope.declarations.get(&site.name) != Some(&Declaration::Global)
-                } else {
-                    self.visible_class(site.scope).is_some_and(|class| {
-                        self.scopes[class].declarations.get(&site.name) != Some(&Declaration::Global)
-                            && !matches!(target, Target::TypeParameter(owner, _) if owner == site.scope)
-                    })
-                };
+            let dynamic_class = if scope.kind == Kind::Class {
+                // Augmented assignment reads the namespace before storing,
+                // including when the store is to a nonlocal cell.
+                matches!(site.access, Access::Load | Access::Augment)
+                    && scope.declarations.get(&site.name) != Some(&Declaration::Global)
+            } else {
+                site.access == Access::Load && self.visible_class(site.scope).is_some_and(|class| {
+                    self.scopes[class].declarations.get(&site.name) != Some(&Declaration::Global)
+                        && !matches!(target, Target::TypeParameter(owner, _) if owner == site.scope)
+                })
+            };
             let super_class = (site.access == Access::Load
                 && site.name == "super"
                 && !matches!(scope.kind, Kind::Class | Kind::Module))

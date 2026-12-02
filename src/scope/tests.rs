@@ -236,6 +236,79 @@ fn key(source: &str, name: &str) -> Box<[u8]> {
 }
 
 #[test]
+fn equivalent_import_bindings_normalize_implicit_and_explicit_aliases() {
+    let left = "def f():\n from math import sqrt\n return sqrt(4)\n";
+    let right = "def f():\n from math import sqrt as root\n return root(4)\n";
+    assert_eq!(key(left, "f"), key(right, "f"));
+
+    let left = "def f():\n import math\n return math.sqrt(4)\n";
+    let right = "def f():\n import math as m\n return m.sqrt(4)\n";
+    assert_eq!(key(left, "f"), key(right, "f"));
+
+    let left = "def f():\n import a.b\n return a\n";
+    let right = "def f():\n import a.b as a\n return a\n";
+    assert_ne!(key(left, "f"), key(right, "f"));
+}
+
+#[test]
+fn import_normalization_keeps_private_paths_and_class_namespace_bindings() {
+    for (implicit, binding) in [
+        ("import __mod", "__mod"),
+        ("from __mod import member", "member"),
+        ("from . import __member", "__member"),
+    ] {
+        let left = format!("class C:\n def f():\n  {implicit}\n  return {binding}\n");
+        let right = format!("class C:\n def f():\n  {implicit} as alias\n  return alias\n");
+        assert_eq!(key(&left, "f"), key(&right, "f"));
+        assert_ne!(
+            key(&left, "f"),
+            key(&right.replace("class C:", "class D:"), "f")
+        );
+    }
+
+    let left = "def f():\n class C:\n  from math import sqrt\n return C\n";
+    let same_binding = left.replace("import sqrt", "import sqrt as sqrt");
+    let different_binding = left.replace("import sqrt", "import sqrt as root");
+    assert_eq!(key(left, "f"), key(&same_binding, "f"));
+    assert_ne!(key(left, "f"), key(&different_binding, "f"));
+}
+
+#[test]
+fn class_nonlocal_augmented_assignment_keeps_the_namespace_lookup_name() {
+    let left = "def f(x):\n class C:\n  nonlocal x\n  x += 1\n return x\n";
+    let right = "def f(y):\n class C:\n  nonlocal y\n  y += 1\n return y\n";
+    assert_ne!(key(left, "f"), key(right, "f"));
+    // A nonlocal store alone does not read the class namespace.
+    assert_eq!(
+        key(&left.replace("+=", "="), "f"),
+        key(&right.replace("+=", "="), "f")
+    );
+
+    let left = "def f():\n x = 0\n x += 1\n return x\n";
+    let right = "def f():\n y = 0\n y += 1\n return y\n";
+    assert_eq!(key(left, "f"), key(right, "f"));
+}
+
+#[test]
+fn annotated_name_targets_bind_only_when_simple_or_assigned() {
+    let left = "def f():\n (x): int\n return x\n";
+    let right = "def f():\n (y): int\n return y\n";
+    assert_eq!(
+        names(&normalize(left, "f").unwrap()),
+        ["int", "x", "\0global:x"]
+    );
+    assert_ne!(key(left, "f"), key(right, "f"));
+
+    let left = "def f():\n x: int\n return x\n";
+    let right = "def f():\n y: int\n return y\n";
+    assert_eq!(key(left, "f"), key(right, "f"));
+
+    let left = "def f():\n (x): int = value\n return x\n";
+    let right = "def f():\n (y): int = value\n return y\n";
+    assert_eq!(key(left, "f"), key(right, "f"));
+}
+
+#[test]
 fn future_annotations_are_structural_and_not_lexically_resolved() {
     let left = "from __future__ import annotations\ndef outer(T):\n def f(x: list[T] = T) -> T: return x\n return f\n";
     let right = "from __future__ import annotations\ndef outer(U):\n def g(y: list[ T ] = U) -> T: return y\n return g\n";

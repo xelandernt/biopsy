@@ -9,7 +9,7 @@
 mod literals;
 mod schema;
 
-use ruff_python_ast::{ArgOrKeyword, Arguments, Identifier, StmtFunctionDef, name::Name};
+use ruff_python_ast::{ArgOrKeyword, Arguments, Expr, Identifier, StmtFunctionDef, name::Name};
 
 /// Encode a normalized candidate, ignoring its own declared name. `source`
 /// must be the original parser input, and normalization must retain ranges.
@@ -17,6 +17,7 @@ pub(super) fn function_key(function: &StmtFunctionDef, source: &str) -> Box<[u8]
     let mut out = Encoder {
         bytes: Vec::new(),
         source,
+        expression_mode: ExpressionMode::Value,
     };
     out.function(function, false);
     out.bytes.into_boxed_slice()
@@ -25,6 +26,12 @@ pub(super) fn function_key(function: &StmtFunctionDef, source: &str) -> Box<[u8]
 struct Encoder<'a> {
     bytes: Vec<u8>,
     source: &'a str,
+    expression_mode: ExpressionMode,
+}
+
+enum ExpressionMode {
+    Value,
+    StringizedAnnotation,
 }
 
 trait WriteKey {
@@ -55,6 +62,15 @@ impl Encoder<'_> {
         for value in values {
             value.write(self);
         }
+    }
+
+    fn write_stringized_annotation(&mut self, expression: &Expr) {
+        let previous = std::mem::replace(
+            &mut self.expression_mode,
+            ExpressionMode::StringizedAnnotation,
+        );
+        expression.write(self);
+        self.expression_mode = previous;
     }
 
     fn function(&mut self, function: &StmtFunctionDef, nested: bool) {

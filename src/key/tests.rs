@@ -2,6 +2,7 @@ use ruff_python_ast::Stmt;
 use ruff_python_parser::parse_module;
 
 use super::function_key;
+use crate::scope::ScopeIndex;
 
 fn key(source: &str) -> Box<[u8]> {
     let parsed = parse_module(source).unwrap();
@@ -9,6 +10,24 @@ fn key(source: &str) -> Box<[u8]> {
         panic!("expected one function");
     };
     function_key(function, source)
+}
+
+fn normalized_key(source: &str) -> Box<[u8]> {
+    let parsed = parse_module(source).unwrap();
+    let body = parsed.suite();
+    let mut function = body
+        .iter()
+        .find_map(Stmt::as_function_def_stmt)
+        .unwrap()
+        .clone();
+    ScopeIndex::new(body).normalize(&mut function).unwrap();
+    function_key(&function, source)
+}
+
+const FUTURE_ANNOTATIONS: &str = "from __future__ import annotations\n";
+
+fn future_key(function: &str) -> Box<[u8]> {
+    normalized_key(&format!("{FUTURE_ANNOTATIONS}{function}"))
 }
 
 fn returned(expression: &str) -> Box<[u8]> {
@@ -108,6 +127,52 @@ fn literals_encode_values_not_spellings_and_keep_types() {
         (r"'\uD800�'", r"'�\uD800'"),
     ] {
         assert_ne!(returned(a), returned(b), "{a} vs {b}");
+    }
+}
+
+#[test]
+fn unicode_prefix_matters_only_in_stringized_annotations() {
+    let prefixed = "def f(x: u'T'): return x";
+    let plain = "def g(y: 'T'): return y";
+    assert_ne!(future_key(prefixed), future_key(plain));
+    assert_eq!(normalized_key(prefixed), normalized_key(plain));
+    assert_ne!(future_key(plain), normalized_key(plain));
+
+    // Defaults and bodies remain ordinary expressions even after the encoder
+    // has traversed a stringized parameter or return annotation.
+    assert_eq!(
+        future_key("def f(x: u'T' = u'D') -> u'R': return u'V', x"),
+        future_key("def g(y: u'T' = 'D') -> u'R': return 'V', y"),
+    );
+    assert_ne!(
+        future_key("def f() -> L[(u'T',)]: pass"),
+        future_key("def g() -> L[('T',)]: pass"),
+    );
+}
+
+#[test]
+fn stringized_literals_use_cpython_constant_kind_and_decoded_value() {
+    let annotation = |expr| future_key(&format!("def f(x: {expr}): return x"));
+    for (a, b) in [
+        ("u'Ty'", "(u\"T\" # still one constant\n 'y')"),
+        ("u'T'", "u'' r'T'"),
+        ("'Ty'", "'T' u'y'"),
+        ("'T'", "U'T'"),
+        ("'Ty'", "U'T' u'y'"),
+        ("'T'", "r'' u'T'"),
+        (r"r'\n'", r"R'\n'"),
+        (r"r'\n'", r"'\\n'"),
+        (r"u'\x54'", "u'T'"),
+        ("u'a' f'b'", "f'ab'"),
+    ] {
+        assert_eq!(annotation(a), annotation(b), "{a} vs {b}");
+    }
+    for (a, b) in [
+        ("u'T' 'y'", "'T' u'y'"),
+        (r"r'\n'", r"'\n'"),
+        (r#"f'{u"T"}'"#, r#"f'{U"T"}'"#),
+    ] {
+        assert_ne!(annotation(a), annotation(b), "{a} vs {b}");
     }
 }
 

@@ -244,7 +244,6 @@ record!(ExprSubscript { value, slice, ctx } skip { node_index, range });
 record!(ExprStarred { value, ctx } skip { node_index, range });
 record!(ExprName { id, ctx } skip { node_index, range });
 record!(ExprList { [elts], ctx } skip { node_index, range });
-record!(ExprTuple { [elts], ctx } skip { node_index, range, parenthesized });
 record!(ExprSlice { lower, upper, step } skip { node_index, range });
 record!(ExprIpyEscapeCommand { kind, value } skip { node_index, range });
 record!(ExceptHandlerExceptHandler { type_, name, [body] } skip { range, node_index });
@@ -273,3 +272,32 @@ record!(Decorator { expression } skip { range, node_index });
 record!(Parameters { [posonlyargs], [args], vararg, [kwonlyargs], kwarg } skip { range, node_index });
 record!(ParameterWithDefault { parameter, default } skip { range, node_index });
 record!(TypeParams { [type_params] } skip { range, node_index });
+
+impl WriteKey for ExprTuple {
+    fn write(&self, out: &mut Encoder<'_>) {
+        let Self {
+            node_index: _,
+            range: _,
+            elts,
+            ctx,
+            parenthesized: _,
+        } = self;
+        #[repr(u8)]
+        enum Tag {
+            Tuple,
+            StringizedAnnotation,
+        }
+        // Decode the synthetic wrapper from scope::rewrite here. The NUL
+        // sentinel cannot be a parsed identifier and is not part of the key.
+        if let [Expr::Name(marker), annotation] = elts.as_slice()
+            && marker.id.as_str() == "\0stringized-annotation"
+        {
+            out.tag(Tag::StringizedAnnotation as u8);
+            out.write_stringized_annotation(annotation);
+        } else {
+            out.tag(Tag::Tuple as u8);
+            out.list(elts);
+            ctx.write(out);
+        }
+    }
+}

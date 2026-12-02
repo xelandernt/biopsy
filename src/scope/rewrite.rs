@@ -186,35 +186,31 @@ impl Transformer for Rewrite<'_> {
     }
 
     fn visit_alias(&self, alias: &mut ast::Alias) {
-        let private_import = self
+        let path = alias.name.as_str();
+        if path == "*" {
+            return;
+        }
+        let dotted = path.split_once('.');
+        let (raw, range) = alias.asname.as_ref().map_or_else(
+            || (dotted.map_or(path, |(head, _)| head), alias.name.range),
+            |name| (name.as_str(), name.range),
+        );
+        let mut binding = self
+            .spelling(range.start().to_usize(), raw)
+            .unwrap_or_else(|| raw.into());
+        // Both forms bind the same imported object except for plain dotted
+        // imports: `import a.b` binds `a`, not the submodule `a.b`.
+        if alias.asname.is_none() && dotted.is_some() {
+            binding = format!("\0implicit-import:{binding}");
+        }
+        if let Some(class) = self
             .index
             .private_imports
-            .get(&alias.name.start().to_usize());
-        if let Some(name) = alias.asname.as_mut() {
-            self.identifier(name);
-            if let Some(class) = private_import {
-                name.id = format!("\0private-import:{class}:{}", name.as_str()).into();
-            }
-        } else {
-            let offset = alias.name.start().to_usize();
-            let path = alias.name.as_str();
-            let raw = path.split_once('.').map_or(path, |(head, _)| head);
-            let spelling = self.spelling(offset, raw);
-            // Mark implicit bindings distinctly: e.g. `import a.b` binds `a`,
-            // whereas `import a.b as a` binds `a.b` to the name `a`.
-            if let Some(class) = private_import {
-                let binding = spelling.as_deref().unwrap_or(raw);
-                alias.asname = Some(ast::Identifier::new(
-                    format!("\0implicit-private-import:{class}:{binding}"),
-                    alias.name.range,
-                ));
-            } else if let Some(binding) = spelling {
-                alias.asname = Some(ast::Identifier::new(
-                    format!("\0implicit-import:{binding}"),
-                    alias.name.range,
-                ));
-            }
+            .get(&alias.name.start().to_usize())
+        {
+            binding = format!("\0private-import:{class}:{binding}");
         }
+        alias.asname = Some(ast::Identifier::new(binding, range));
     }
 
     fn visit_except_handler(&self, handler: &mut ast::ExceptHandler) {
