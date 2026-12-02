@@ -1,0 +1,8 @@
+repos:
+  - repo: local
+    hooks:
+      - id: just-check
+        name: Python and Rust checks
+        entry: just check
+        language: system
+        pass_filenames: false

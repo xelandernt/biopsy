@@ -1,0 +1,50 @@
+[project]
+name = "biopsy"
+dynamic = ["version"]
+description = "A Rust-backed foundation for checking Python code"
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [
+    { name = "alex", email = "alexanderlazarev0@gmail.com" }
+]
+requires-python = ">=3.11"
+dependencies = []
+
+[dependency-groups]
+dev = ["prek", "pytest", "ruff", "ty"]
+
+[build-system]
+requires = ["setuptools>=80", "setuptools-rust>=1.14", "setuptools-scm>=9"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+biopsy = ["*.pyi", "py.typed"]
+
+[[tool.setuptools-rust.ext-modules]]
+target = "biopsy._native"
+path = "Cargo.toml"
+binding = "PyO3"
+
+[tool.setuptools_scm]
+
+[tool.uv]
+# Rebuild the editable extension when its build inputs or Git version change.
+cache-keys = [
+    { file = "pyproject.toml" },
+    { file = "Cargo.toml" },
+    { file = "Cargo.lock" },
+    { file = "rust-toolchain.toml" },
+    { file = "MANIFEST.in" },
+    { file = "src/**/*.rs" },
+    { git = { commit = true, tags = true } },
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ruff.lint]
+extend-select = ["I"]

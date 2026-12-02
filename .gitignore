@@ -1,0 +1,17 @@
+# Python environments, caches, and distributions
+/.venv/
+__pycache__/
+/.pytest_cache/
+/.ruff_cache/
+/dist/
+/build/
+*.egg-info/
+*.so
+*.pyd
+
+# Rust build output
+/target/
+
+# Local editor and OS files
+/.idea/
+.DS_Store

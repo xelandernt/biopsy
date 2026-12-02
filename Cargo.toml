@@ -1,0 +1,14 @@
+[package]
+name = "biopsy"
+version = "0.1.0"
+edition = "2024"
+description = "Native Python extension for biopsy"
+license = "MIT"
+publish = false
+
+[lib]
+name = "_native"
+crate-type = ["cdylib"]
+
+[dependencies]
+pyo3 = "0.30.1"
