@@ -1,31 +1,16 @@
 """Command-line interface for Biopsy."""
 
 import argparse
-import os
 import stat
 import sys
 import tokenize
 from codecs import BOM_UTF8
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Sequence
 from io import TextIOWrapper
 from pathlib import Path
 from typing import Never, TextIO
 
 _NON_ASCII_TO_QUESTION_MARK = bytes.maketrans(bytes(range(128, 256)), b"?" * 128)
-_EXCLUDED_DIRS = frozenset(
-    {
-        ".git",
-        ".hg",
-        ".svn",
-        ".venv",
-        ".nox",
-        ".tox",
-        "__pycache__",
-        ".mypy_cache",
-        ".pytest_cache",
-        ".ruff_cache",
-    }
-)
 
 
 def _visible(text: str) -> str:
@@ -48,35 +33,6 @@ def _for_stream(text: str, stream: TextIO) -> str:
 class _ArgumentParser(argparse.ArgumentParser):
     def error(self, message: str) -> Never:
         super().error(_for_stream(_visible(message), sys.stderr))
-
-
-def _python_files(
-    root: Path, on_error: Callable[[Path, OSError], None]
-) -> Iterator[Path]:
-    pending = [root]
-    while pending:
-        directory = pending.pop()
-        try:
-            with os.scandir(directory) as scan:
-                entries = sorted(scan, key=lambda entry: entry.name)
-        except OSError as exc:
-            on_error(directory, exc)
-            continue
-
-        subdirs = []
-        for entry in entries:
-            path = Path(entry.path)
-            try:
-                if entry.is_dir(follow_symlinks=False):
-                    if entry.name not in _EXCLUDED_DIRS:
-                        subdirs.append(path)
-                elif entry.name.endswith(".py") and entry.is_file(
-                    follow_symlinks=False
-                ):
-                    yield path
-            except OSError as exc:
-                on_error(path, exc)
-        pending.extend(reversed(subdirs))
 
 
 class _SourceHeader(TextIOWrapper):
@@ -117,8 +73,8 @@ def _read_source(path: Path) -> str:
             return file.read()
 
 
-def _check(target: Path) -> int:
-    from ._native import ScanSession
+def _check(target: Path, respect_gitignore: bool) -> int:
+    from ._native import ScanSession, discover_python_files
 
     session = ScanSession()
     unescaped_paths: dict[str, str] = {}
@@ -141,9 +97,9 @@ def _check(target: Path) -> int:
         report_io(target, exc)
         return 2
     if stat.S_ISDIR(mode):
-        files = _python_files(target, report_io)
+        discovered = discover_python_files(target, respect_gitignore)
     elif stat.S_ISREG(mode) and target.name.endswith(".py"):
-        files = iter((target,))
+        discovered = [(str(target), None)]
     else:
         message = (
             "cannot scan a symlink"
@@ -153,11 +109,15 @@ def _check(target: Path) -> int:
         report(_display_path(target.as_posix()), message)
         return 2
 
-    for path in files:
-        relative = path.as_posix()
-        display = _display_path(relative)
-        if display != relative:
-            unescaped_paths[display] = relative
+    for raw_path, error in discovered:
+        path = Path(raw_path)
+        spelling = path.as_posix()
+        display = _display_path(spelling)
+        if error is not None:
+            report(display, error)
+            continue
+        if display != spelling:
+            unescaped_paths[display] = spelling
         try:
             source = _read_source(path)
         except OSError as exc:
@@ -207,7 +167,14 @@ def main(argv: Sequence[str] | None = None) -> int:
         default=Path("."),
         help="directory or .py file to scan (default: current directory)",
     )
-    return _check(parser.parse_args(argv).path)
+    check.add_argument(
+        "--respect-gitignore",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help="apply .gitignore rules during directory scans (default: enabled)",
+    )
+    args = parser.parse_args(argv)
+    return _check(args.path, args.respect_gitignore)
 
 
 if __name__ == "__main__":

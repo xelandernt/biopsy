@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from biopsy import _cli
+from biopsy import _cli, _native
 
 
 def _run(directory: Path, *args: str) -> subprocess.CompletedProcess[str]:
@@ -36,7 +36,6 @@ def test_recursive_groups_are_sorted_repeatable_and_read_only(tmp_path: Path) ->
         "z.py": "def third(item): return item.total\ndef last(value): return value + 1\n",
         "tests/case.py": "\n# formatting differs\ndef second(y):\n    return (y.total)\n",
         "a.py": "def first(x): return x.total\ndef add(a): return a + 1\n",
-        ".gitignore": "tests/\n",
     }
     for path, source in sources.items():
         (tmp_path / path).write_text(source, encoding="utf-8")
@@ -266,6 +265,130 @@ def test_excluded_directories_are_not_scanned(tmp_path: Path) -> None:
     assert (result.returncode, result.stdout, result.stderr) == (0, "", "")
 
 
+def _make_empty_git_repository(directory: Path) -> None:
+    git_dir = directory / ".git"
+    (git_dir / "objects").mkdir(parents=True)
+    (git_dir / "refs").mkdir()
+    (git_dir / "HEAD").write_text("ref: refs/heads/main\n", encoding="utf-8")
+
+
+@pytest.mark.parametrize("repository", [False, True], ids=["standalone", "no-index"])
+def test_recursive_scan_respects_nested_gitignores(
+    tmp_path: Path, repository: bool
+) -> None:
+    if repository:
+        _make_empty_git_repository(tmp_path)
+
+    sources = {
+        ".gitignore": "/anchored.py\ngenerated_*.py\nignored/\n",
+        "anchored.py": "def broken(:\n",
+        "ignored/.gitignore": "!broken.py\n",
+        "ignored/broken.py": "def broken(:\n",
+        "local_only.py": "def first(): pass\n",
+        "nested/.gitignore": "!generated_keep.py\nlocal_only.py\n",
+        "nested/anchored.py": "def second(): pass\n",
+        "nested/generated_drop.py": "def broken(:\n",
+        "nested/generated_keep.py": "def third(): pass\n",
+        "nested/local_only.py": "def broken(:\n",
+    }
+    for path, source in sources.items():
+        file = tmp_path / path
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_text(source, encoding="utf-8")
+
+    result = _run(tmp_path, "check")
+    assert (result.returncode, result.stderr) == (1, "")
+    assert result.stdout.splitlines() == [
+        "Duplicate group 1:",
+        "  local_only.py:1: first",
+        "  nested/anchored.py:1: second",
+        "  nested/generated_keep.py:1: third",
+    ]
+
+
+def test_explicit_directory_scan_respects_parent_gitignore(tmp_path: Path) -> None:
+    (tmp_path / ".gitignore").write_text("/src/hidden.py\n", encoding="utf-8")
+    target = tmp_path / "src"
+    target.mkdir()
+    (target / "hidden.py").write_text("def broken(:\n", encoding="utf-8")
+    (target / "visible.py").write_text(
+        "def first(): pass\ndef second(): pass\n", encoding="utf-8"
+    )
+
+    result = _run(tmp_path, "check", "src")
+    assert (result.returncode, result.stderr) == (1, "")
+    assert result.stdout.splitlines() == [
+        "Duplicate group 1:",
+        "  src/visible.py:1: first",
+        "  src/visible.py:2: second",
+    ]
+
+
+def test_explicit_file_scan_overrides_gitignore(tmp_path: Path) -> None:
+    (tmp_path / ".gitignore").write_text("ignored.py\n", encoding="utf-8")
+    (tmp_path / "ignored.py").write_text(
+        "def first(): pass\ndef second(): pass\n", encoding="utf-8"
+    )
+
+    explicit = _run(tmp_path, "check", "ignored.py")
+    assert (explicit.returncode, explicit.stderr) == (1, "")
+    assert explicit.stdout.splitlines() == [
+        "Duplicate group 1:",
+        "  ignored.py:1: first",
+        "  ignored.py:2: second",
+    ]
+    recursive = _run(tmp_path, "check")
+    assert (recursive.returncode, recursive.stdout, recursive.stderr) == (0, "", "")
+
+
+def test_no_respect_gitignore_includes_ignored_files(tmp_path: Path) -> None:
+    (tmp_path / ".gitignore").write_text("generated/\n", encoding="utf-8")
+    generated = tmp_path / "generated"
+    generated.mkdir()
+    (generated / "copy.py").write_text("def first(): pass\n", encoding="utf-8")
+    (generated / ".gitignore").write_text("copy.py\n", encoding="utf-8")
+    (tmp_path / "source.py").write_text("def second(): pass\n", encoding="utf-8")
+    (tmp_path / ".venv").mkdir()
+    (tmp_path / ".venv" / "bad.py").write_text("def broken(:\n", encoding="utf-8")
+
+    default = _run(tmp_path, "check", "--respect-gitignore")
+    assert (default.returncode, default.stdout, default.stderr) == (0, "", "")
+    override = _run(tmp_path, "check", ".", "--no-respect-gitignore")
+    assert (override.returncode, override.stderr) == (1, "")
+    assert override.stdout.splitlines() == [
+        "Duplicate group 1:",
+        "  generated/copy.py:1: first",
+        "  source.py:1: second",
+    ]
+
+
+def test_scan_does_not_use_dot_ignore_or_global_gitignore(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    home = tmp_path / "home"
+    config = home / ".config"
+    (config / "git").mkdir(parents=True)
+    (config / "git" / "ignore").write_text("global.py\n", encoding="utf-8")
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(config))
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", "")
+    monkeypatch.setenv("GIT_CONFIG_SYSTEM", "")
+
+    project = tmp_path / "project"
+    _make_empty_git_repository(project)
+    (project / ".ignore").write_text("local.py\n", encoding="utf-8")
+    (project / "global.py").write_text("def first(): pass\n", encoding="utf-8")
+    (project / "local.py").write_text("def second(): pass\n", encoding="utf-8")
+
+    result = _run(project, "check")
+    assert (result.returncode, result.stderr) == (1, "")
+    assert result.stdout.splitlines() == [
+        "Duplicate group 1:",
+        "  global.py:1: first",
+        "  local.py:1: second",
+    ]
+
+
 def test_file_and_directory_symlinks_are_not_scanned(tmp_path: Path) -> None:
     project = tmp_path / "project"
     project.mkdir()
@@ -291,19 +414,19 @@ def test_file_and_directory_symlinks_are_not_scanned(tmp_path: Path) -> None:
 def test_io_errors_are_reported_and_scan_continues(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    (tmp_path / "blocked").mkdir()
-    (tmp_path / "unreadable.py").touch()
     (tmp_path / "good.py").write_text(
         "def first(a): return a\ndef second(b): return b\n", encoding="utf-8"
     )
     monkeypatch.chdir(tmp_path)
-    scandir = os.scandir
     read_source = _cli._read_source
 
-    def scan(path: Path):
-        if path == Path("blocked"):
-            raise PermissionError("cannot traverse")
-        return scandir(path)
+    def discover(_root: Path, respect_gitignore: bool) -> list[tuple[str, str | None]]:
+        assert respect_gitignore
+        return [
+            ("blocked", "cannot traverse"),
+            ("unreadable.py", None),
+            ("good.py", None),
+        ]
 
     def read(path: Path) -> str:
         if path == Path("unreadable.py"):
@@ -311,7 +434,7 @@ def test_io_errors_are_reported_and_scan_continues(
         return read_source(path)
 
     with monkeypatch.context() as patch:
-        patch.setattr(_cli.os, "scandir", scan)
+        patch.setattr(_native, "discover_python_files", discover)
         patch.setattr(_cli, "_read_source", read)
         assert _cli.main(["check"]) == 2
     captured = capsys.readouterr()

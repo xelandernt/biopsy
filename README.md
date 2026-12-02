@@ -22,9 +22,22 @@ consistent renames of parameters and local variables, but keeps differences such
 as attributes, captured names, and literal values.
 A match is a structural duplicate, not a proof of equivalent behavior.
 
-The scan does not change files or follow symlinks. It skips `.git`, `.hg`,
-`.svn`, `.venv`, `.nox`, `.tox`, `__pycache__`, `.mypy_cache`, `.pytest_cache`, and
-`.ruff_cache` directories, but does not read `.gitignore`.
+Directory scans honor `.gitignore` by default, including rules in parent and
+nested directories. Biopsy does not need Git installed. An explicitly named
+`.py` file is checked even if it is ignored. If you name a directory, Biopsy
+starts there and applies ignore rules to its contents. Use
+`--no-respect-gitignore` to include ignored files in a directory scan:
+
+```sh
+uv run biopsy check --no-respect-gitignore
+```
+
+The scan does not change source files or traverse symlinked files and
+directories. It skips `.git`, `.hg`, `.svn`, `.venv`, `.nox`, `.tox`,
+`__pycache__`, `.mypy_cache`, `.pytest_cache`, and `.ruff_cache` directories
+during traversal even with `--no-respect-gitignore`. It does not read `.ignore`,
+Git's global excludes, or `.git/info/exclude`. Ignore patterns must be UTF-8;
+lines beginning with `#` may contain other encodings.
 
 Exit status is `0` for a clean scan (including no Python files), `1` for duplicates,
 and `2` for usage or scan errors. Errors go to stderr and take precedence over

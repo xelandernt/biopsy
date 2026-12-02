@@ -1,13 +1,27 @@
 use pyo3::prelude::*;
 
+mod discovery;
 mod key;
 mod scan;
 mod scope;
 
 #[pymodule]
 mod _native {
+    use std::ffi::OsString;
+    use std::path::PathBuf;
+
     use super::*;
     use crate::scan::{Diagnostic, Scanner};
+
+    #[pyfunction]
+    fn discover_python_files(
+        py: Python<'_>,
+        root: PathBuf,
+        respect_gitignore: bool,
+    ) -> Vec<(OsString, Option<String>)> {
+        // OsString becomes a Python str using PyO3's filesystem-aware conversion.
+        py.detach(|| discovery::discover(&root, respect_gitignore))
+    }
 
     #[pyclass]
     #[derive(Default)]

@@ -1,3 +1,9 @@
+from pathlib import Path
+
+def discover_python_files(
+    root: Path, respect_gitignore: bool
+) -> list[tuple[str, str | None]]: ...
+
 class ScanSession:
     def __init__(self) -> None: ...
     def add_file(self, path: str, source: str) -> list[tuple[int, str]]: ...
