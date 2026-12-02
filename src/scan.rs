@@ -52,7 +52,8 @@ impl<S: BuildHasher> Scanner<S> {
             Cow::Borrowed(source)
         };
         if exceeds_nesting_budget(&source) {
-            // Ruff's public lexer does not expose token offsets.
+            // Ruff 0.0.10's public lexer exposes kinds but not ranges. Newline
+            // tokens alone miss line breaks inside strings and explicit joins.
             return vec![(1, "source exceeds the scanner's nesting budget".into())];
         }
         let newlines: Vec<_> = source
@@ -145,15 +146,21 @@ fn exceeds_nesting_budget(source: &str) -> bool {
             TokenKind::Indent => suite_cost += SUITE_COST,
             TokenKind::Dedent => suite_cost = suite_cost.saturating_sub(SUITE_COST),
             TokenKind::Newline => line_cost = 0,
-            // Plain leaves and comma-separated siblings don't build chains.
-            // Count operators, delimiters, and keywords, including those in
-            // interpolations. Physical newlines in continuations don't reset
-            // the budget. This can reject wide but syntax-heavy statements.
+            // Leaves and separators do not extend a chain. A colon separates
+            // fields of a construct whose opener, keyword, or suite already
+            // costs budget (dicts, slices, lambdas, format specs, blocks).
+            // Do not reset at commas or physical newlines: in a lambda
+            // header or during recovery they need not end the construct.
             TokenKind::Name
             | TokenKind::Int
             | TokenKind::Float
             | TokenKind::Complex
             | TokenKind::String
+            | TokenKind::None
+            | TokenKind::True
+            | TokenKind::False
+            | TokenKind::Ellipsis
+            | TokenKind::Colon
             | TokenKind::Comma
             | TokenKind::Comment
             | TokenKind::NonLogicalNewline => (),

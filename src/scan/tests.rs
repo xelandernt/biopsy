@@ -23,6 +23,52 @@ fn rejects_deep_binary_chains_before_collecting_any_functions() {
 }
 
 #[test]
+fn rejects_deep_postfix_prefix_and_delimiter_nesting() {
+    let mut scanner = Scanner::default();
+    let depth = 1_000;
+    for source in [
+        format!("value{}\n", ".field()[0]".repeat(depth)),
+        format!("{}None{}\n", "([{".repeat(depth), "}])".repeat(depth)),
+        format!("{}None\n", "not ".repeat(depth)),
+        // These commas separate parameters, not the nested lambdas.
+        format!(
+            "{}None{}\n",
+            "lambda a=None, b=".repeat(depth),
+            ": None".repeat(depth)
+        ),
+    ] {
+        let diagnostics = scanner.add_file("deep.py", &source);
+        assert_eq!(diagnostics.len(), 1);
+        assert!(diagnostics[0].1.contains("nesting budget"));
+    }
+}
+
+#[test]
+fn wide_flat_literals_do_not_hide_unrelated_duplicates() {
+    let pairs = (0..300)
+        .map(|key| format!("{key}: {key}"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    for literal in [
+        format!("{{{pairs}}}"),
+        format!("({}None)", "None, ".repeat(259)),
+        format!("{}None", "None, ".repeat(259)),
+        format!("[{}]", "True, False, ..., ".repeat(100)),
+    ] {
+        let mut scanner = Scanner::default();
+        let source = format!("{literal}\ndef first(): return 42\ndef second(): return 42\n");
+        assert!(scanner.add_file("wide.py", &source).is_empty());
+        assert_eq!(
+            scanner.groups(),
+            [vec![
+                ("wide.py".into(), 2, "first".into()),
+                ("wide.py".into(), 3, "second".into()),
+            ]]
+        );
+    }
+}
+
+#[test]
 fn bounds_nested_suites_but_not_wide_literal_lists_or_long_files() {
     let mut scanner = Scanner::default();
     let mut nested = String::new();
