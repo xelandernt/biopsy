@@ -4,11 +4,13 @@ import argparse
 import os
 import sys
 import tokenize
+from codecs import BOM_UTF8
 from collections.abc import Callable, Iterator, Sequence
 from io import TextIOWrapper
 from pathlib import Path
 from typing import Never, TextIO
 
+_NON_ASCII_TO_QUESTION_MARK = bytes.maketrans(bytes(range(128, 256)), b"?" * 128)
 _EXCLUDED_DIRS = frozenset(
     {
         ".git",
@@ -78,16 +80,35 @@ class _SourceHeader(TextIOWrapper):
     def readline_bytes(self) -> bytes:
         return self.readline().encode("latin-1")
 
+    def readline_ascii_probe(self) -> bytes:
+        # The cookie grammar is ASCII. Use a non-cookie character in place of
+        # each high byte, but leave a leading BOM recognizable.
+        line = self.readline_bytes()
+        bom = BOM_UTF8 if line.startswith(BOM_UTF8) else b""
+        return bom + line[len(bom) :].translate(_NON_ASCII_TO_QUESTION_MARK)
+
+    def detect_encoding(self) -> str:
+        try:
+            return tokenize.detect_encoding(self.readline_bytes)[0]
+        except SyntaxError as exc:
+            # Older tokenize decodes the header as UTF-8 before looking for a
+            # cookie. Retry a decoding failure, not a cookie or BOM error.
+            if not isinstance(exc.__context__, UnicodeDecodeError):
+                raise
+            self.seek(0)
+            return tokenize.detect_encoding(self.readline_ascii_probe)[0]
+
 
 def _read_source(path: Path) -> str:
     with path.open("rb") as buffer:
         # Latin-1 preserves every byte while universal newlines recognize bare CR.
-        # Keep the original terminators for tokenize's byte-oriented cookie check.
+        # Keep the original terminators for tokenize's cookie check.
         header = _SourceHeader(buffer, encoding="latin-1", newline="")
         try:
-            encoding, _ = tokenize.detect_encoding(header.readline_bytes)
+            encoding = header.detect_encoding()
         finally:
             header.detach()
+        # Decode and validate the original bytes, not the probe lines.
         buffer.seek(0)
         with TextIOWrapper(buffer, encoding=encoding) as file:
             return file.read()

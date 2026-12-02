@@ -160,23 +160,28 @@ def test_unsafe_source_is_reported_without_losing_other_groups(
 
 
 def test_pep263_and_decode_errors(tmp_path: Path) -> None:
-    (tmp_path / "latin.py").write_bytes(
-        '# coding: latin-1\ndef first(): return "café"\n'.encode("latin-1")
-    )
+    latin = tmp_path / "latin.py"
+    source = '# café coding: latin-1\ndef first(): return "café"\n'
+    data = source.encode("latin-1")
+    latin.write_bytes(data)
     (tmp_path / "utf8.py").write_text(
         'def second(): return "café"\n', encoding="utf-8-sig"
     )
     (tmp_path / "bad_decode.py").write_bytes(b"# comment\n\n# \xff\n")
-    (tmp_path / "bad_cookie.py").write_bytes(b"# coding: biopsy-unknown\n")
+    (tmp_path / "bad_cookie.py").write_bytes(b"# caf\xe9 coding: biopsy-unknown\n")
     result = _run(tmp_path, "check")
     assert result.returncode == 2
     assert "bad_decode.py:" in result.stderr
     assert "bad_cookie.py:" in result.stderr
+    assert "unknown encoding" in result.stderr
+    assert "biopsy-unknown" in result.stderr
     assert result.stdout.splitlines() == [
         "Duplicate group 1:",
         "  latin.py:2: first",
         "  utf8.py:1: second",
     ]
+    assert _cli._read_source(latin) == source
+    assert latin.read_bytes() == data
 
 
 @pytest.mark.parametrize(
@@ -184,7 +189,7 @@ def test_pep263_and_decode_errors(tmp_path: Path) -> None:
     [(b"\n", b"\n"), (b"\r\n", b"\r\n"), (b"\r", b"\r"), (b"\r", b"\r\n")],
     ids=["lf", "crlf", "cr", "mixed"],
 )
-@pytest.mark.parametrize("first_line", [b"", b"# leading comment"])
+@pytest.mark.parametrize("first_line", [b"", b"# leading comment", b"# caf\xe9"])
 def test_second_line_encoding_cookie(
     tmp_path: Path, first_line: bytes, separator: bytes, ending: bytes
 ) -> None:
@@ -223,19 +228,33 @@ def test_third_line_encoding_cookie_is_ignored_with_bare_cr(tmp_path: Path) -> N
 
 def test_bom_and_second_line_encoding_cookie_with_bare_cr(tmp_path: Path) -> None:
     (tmp_path / "match.py").write_text(
-        '# comment\r# coding: utf-8\rdef unique(): return "café"\r',
+        '# café\r# coding: utf-8\rdef unique(): return "café"\r',
         encoding="utf-8-sig",
     )
     match = _run(tmp_path, "check")
     assert (match.returncode, match.stdout, match.stderr) == (0, "", "")
 
-    (tmp_path / "conflict.py").write_text(
-        "# comment\r# coding: latin-1\rdef unique(): pass\r", encoding="utf-8-sig"
+    (tmp_path / "conflict.py").write_bytes(
+        b"\xef\xbb\xbf# caf\xe9\r# coding: latin-1\rdef unique(): pass\r"
     )
     conflict = _run(tmp_path, "check")
     assert (conflict.returncode, conflict.stdout) == (2, "")
     assert conflict.stderr.startswith("conflict.py:")
     assert "encoding problem" in conflict.stderr
+
+
+@pytest.mark.parametrize(
+    "source",
+    [b"# caf\xe9\n", b"pass  # caf\xe9\n# coding: latin-1\n"],
+    ids=["missing-cookie", "cookie-after-code"],
+)
+def test_non_utf8_header_without_active_cookie_is_rejected(
+    tmp_path: Path, source: bytes
+) -> None:
+    (tmp_path / "bad.py").write_bytes(source)
+    result = _run(tmp_path, "check")
+    assert (result.returncode, result.stdout) == (2, "")
+    assert result.stderr.startswith("bad.py:")
 
 
 def test_excluded_directories_are_not_scanned(tmp_path: Path) -> None:
