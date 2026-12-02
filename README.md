@@ -4,16 +4,19 @@
 
 ## Find duplicate functions
 
+From the directory you want to scan, run `biopsy check` if Biopsy is installed.
+To use a local Biopsy checkout instead, stay in the target directory and point
+uv at the checkout:
+
 ```sh
-uv run biopsy check
+uv run --project /path/to/biopsy biopsy check
 ```
 
-Run `biopsy check` from the directory you want to scan. It finds duplicate
-functions, methods, and nested functions across `.py` files and reports each
-occurrence by relative path, definition line, and qualified name. It ignores
-formatting, comments, the function's own name, and consistent renames of
-parameters and local variables, but keeps differences such as attributes,
-captured names, and literal values.
+The check finds duplicate functions, methods, and nested functions across `.py`
+files and reports each occurrence by relative path, definition line, and
+qualified name. It ignores formatting, comments, the function's own name, and
+consistent renames of parameters and local variables, but keeps differences such
+as attributes, captured names, and literal values.
 A match is a structural duplicate, not a proof of equivalent behavior.
 
 The scan does not change files or follow symlinks. It skips `.git`, `.hg`,

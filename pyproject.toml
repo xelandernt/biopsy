@@ -23,6 +23,8 @@ build-backend = "setuptools.build_meta"
 
 [tool.setuptools.packages.find]
 where = ["src"]
+include = ["biopsy", "biopsy.*"]
+namespaces = false
 
 [tool.setuptools.package-data]
 biopsy = ["*.pyi", "py.typed"]
