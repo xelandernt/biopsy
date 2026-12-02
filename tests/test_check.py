@@ -324,6 +324,138 @@ def test_explicit_directory_scan_respects_parent_gitignore(tmp_path: Path) -> No
     ]
 
 
+@pytest.mark.parametrize("marker", ["git-directory", "worktree-pointer", "git-symlink"])
+@pytest.mark.parametrize(
+    "target", [None, "nested", "nested/src"], ids=["default", "repo", "subdirectory"]
+)
+def test_outer_gitignore_stops_at_nested_repository(
+    tmp_path: Path, marker: str, target: str | None
+) -> None:
+    _make_empty_git_repository(tmp_path)
+    nested = tmp_path / "nested"
+    if marker == "git-directory":
+        _make_empty_git_repository(nested)
+    elif marker == "git-symlink":
+        metadata = tmp_path / "metadata"
+        _make_empty_git_repository(metadata)
+        nested.mkdir()
+        try:
+            (nested / ".git").symlink_to(metadata / ".git", target_is_directory=True)
+        except (NotImplementedError, OSError):
+            pytest.skip("symlinks are unavailable")
+    else:
+        nested.mkdir()
+        # A linked worktree has its own HEAD and uses the outer repo's objects/refs.
+        git_dir = tmp_path / ".git" / "worktrees" / nested.name
+        git_dir.mkdir(parents=True)
+        (git_dir / "HEAD").write_text("ref: refs/heads/nested\n", encoding="utf-8")
+        (git_dir / "commondir").write_text("../..\n", encoding="utf-8")
+        (git_dir / "gitdir").write_text(f"{nested / '.git'}\n", encoding="utf-8")
+        (nested / ".git").write_text(
+            "gitdir: ../.git/worktrees/nested\n", encoding="utf-8"
+        )
+
+    sources = {
+        ".gitignore": "/nested/src/anchored.py\ngenerated/\n",
+        "nested/.gitignore": "/src/local.py\n",
+        "nested/src/anchored.py": "def anchored(): pass\n",
+        "nested/src/generated/copy.py": "def generated(): pass\n",
+        "nested/src/local.py": "def broken(:\n",
+        "sibling/generated/bad.py": "def broken(:\n",
+        "sibling/local.py": "def sibling(): pass\n",
+    }
+    for path, source in sources.items():
+        file = tmp_path / path
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_text(source, encoding="utf-8")
+
+    result = _run(tmp_path, "check", *(() if target is None else (target,)))
+    expected = [
+        "Duplicate group 1:",
+        "  nested/src/anchored.py:1: anchored",
+        "  nested/src/generated/copy.py:1: generated",
+    ]
+    if target is None:
+        expected.append("  sibling/local.py:1: sibling")
+    assert (result.returncode, result.stderr) == (1, "")
+    assert result.stdout.splitlines() == expected
+
+
+@pytest.mark.parametrize("marker", ["empty-directory", "bogus-pointer"])
+@pytest.mark.parametrize(
+    "target", [None, "nested", "nested/src"], ids=["default", "nested", "subdirectory"]
+)
+def test_outer_gitignore_applies_past_invalid_git_marker(
+    tmp_path: Path, marker: str, target: str | None
+) -> None:
+    _make_empty_git_repository(tmp_path)
+    nested = tmp_path / "nested"
+    src = nested / "src"
+    src.mkdir(parents=True)
+    if marker == "empty-directory":
+        (nested / ".git").mkdir()
+    else:
+        # The pointer resolves to an existing directory, but not Git metadata.
+        (nested / ".git").write_text("gitdir: src\n", encoding="utf-8")
+    (tmp_path / ".gitignore").write_text("/nested/src/hidden.py\n", encoding="utf-8")
+    (src / "hidden.py").write_text("def broken(:\n", encoding="utf-8")
+    (src / "visible.py").write_text(
+        "def first(): pass\ndef second(): pass\n", encoding="utf-8"
+    )
+
+    result = _run(tmp_path, "check", *(() if target is None else (target,)))
+    assert (result.returncode, result.stderr) == (1, "")
+    assert result.stdout.splitlines() == [
+        "Duplicate group 1:",
+        "  nested/src/visible.py:1: first",
+        "  nested/src/visible.py:2: second",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("pattern", "scanned", "ignored"),
+    [
+        pytest.param("/{a,b}.py", ("a.py", "b.py"), ("{a,b}.py",), id="literal-braces"),
+        pytest.param(
+            "/a[!x]b.py", ("a/b.py", "axb.py"), ("acb.py",), id="class-no-slash"
+        ),
+        pytest.param("/[[:digit:]].py", ("x.py",), ("7.py",), id="posix-class"),
+        pytest.param(
+            "/a/***/z.py",
+            ("z.py",),
+            ("a/z.py", "a/b/z.py", "a/b/c/z.py"),
+            id="recursive-star-run",
+        ),
+        pytest.param("/tab.py\t", ("tab.py",), (), id="trailing-tab-is-literal"),
+        pytest.param(
+            "/escaped\\ \\   ",
+            ("escaped/child.py", "escaped /child.py"),
+            ("escaped  /child.py",),
+            marks=pytest.mark.skipif(
+                os.name == "nt", reason="Windows trims trailing spaces"
+            ),
+            id="escaped-spaces-before-unescaped-spaces",
+        ),
+    ],
+)
+def test_gitignore_pattern_matching(
+    tmp_path: Path, pattern: str, scanned: tuple[str, ...], ignored: tuple[str, ...]
+) -> None:
+    _make_empty_git_repository(tmp_path)
+    (tmp_path / ".gitignore").write_text(f"{pattern}\n", encoding="utf-8")
+    for path in (*scanned, *ignored, "reference.py"):
+        file = tmp_path / path
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_text("def copy(): pass\n", encoding="utf-8")
+
+    result = _run(tmp_path, "check")
+    assert (result.returncode, result.stderr) == (1, "")
+    assert result.stdout.splitlines() == [
+        "Duplicate group 1:",
+        *(f"  {path}:1: copy" for path in sorted((*scanned, "reference.py"))),
+    ]
+
+
 def test_explicit_file_scan_overrides_gitignore(tmp_path: Path) -> None:
     (tmp_path / ".gitignore").write_text("ignored.py\n", encoding="utf-8")
     (tmp_path / "ignored.py").write_text(
