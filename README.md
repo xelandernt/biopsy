@@ -4,16 +4,19 @@
 
 ## Find duplicate functions
 
-From the directory you want to scan, run `biopsy check` if Biopsy is installed.
-To use a local Biopsy checkout instead, stay in the target directory and point
-uv at the checkout:
+Pass a directory or a single `.py` file as a positional argument. If you omit
+it, Biopsy scans the current directory. Directories are scanned recursively.
 
 ```sh
-uv run --project /path/to/biopsy biopsy check
+uv run biopsy check src/
+uv run biopsy check src/biopsy/_cli.py
+uv run --project /path/to/biopsy biopsy check /path/to/another/project
 ```
 
+If Biopsy is installed on your `PATH`, you can run `biopsy check src/` directly.
+
 The check finds duplicate functions, methods, and nested functions across `.py`
-files and reports each occurrence by relative path, definition line, and
+files and reports each occurrence by path, definition line, and
 qualified name. It ignores formatting, comments, the function's own name, and
 consistent renames of parameters and local variables, but keeps differences such
 as attributes, captured names, and literal values.

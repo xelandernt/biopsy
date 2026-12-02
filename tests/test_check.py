@@ -281,6 +281,11 @@ def test_file_and_directory_symlinks_are_not_scanned(tmp_path: Path) -> None:
         pytest.skip("symlinks are unavailable")
     result = _run(project, "check")
     assert (result.returncode, result.stdout, result.stderr) == (0, "", "")
+    for link in ("file.py", "directory", "dangling.py"):
+        result = _run(project, "check", link)
+        assert (result.returncode, result.stdout) == (2, "")
+        assert result.stderr.startswith(f"{link}:")
+        assert "symlink" in result.stderr
 
 
 def test_io_errors_are_reported_and_scan_continues(
@@ -346,8 +351,53 @@ def test_surrogate_path_does_not_collide_with_literal_escape(tmp_path: Path) -> 
     ]
 
 
+@pytest.mark.parametrize("absolute", [False, True])
+def test_check_scans_only_the_selected_directory(
+    tmp_path: Path, absolute: bool
+) -> None:
+    target = tmp_path / "source files"
+    (target / "sub").mkdir(parents=True)
+    (target / "a.py").write_text("def first(x): return x.total\n", encoding="utf-8")
+    (target / "sub" / "b.py").write_text(
+        "def second(y): return y.total\n", encoding="utf-8"
+    )
+    (tmp_path / "outside.py").write_text("def bad(:\n", encoding="utf-8")
+
+    path = target if absolute else target.relative_to(tmp_path)
+    result = _run(tmp_path, "check", str(path))
+    assert (result.returncode, result.stderr) == (1, "")
+    assert result.stdout.splitlines() == [
+        "Duplicate group 1:",
+        f"  {(path / 'a.py').as_posix()}:1: first",
+        f"  {(path / 'sub' / 'b.py').as_posix()}:1: second",
+    ]
+
+
+def test_check_scans_one_python_file(tmp_path: Path) -> None:
+    (tmp_path / "sample.py").write_text(
+        "def first(x): return x\ndef second(y): return y\n", encoding="utf-8"
+    )
+    (tmp_path / "outside.py").write_text("def bad(:\n", encoding="utf-8")
+
+    result = _run(tmp_path, "check", "sample.py")
+    assert (result.returncode, result.stderr) == (1, "")
+    assert result.stdout.splitlines() == [
+        "Duplicate group 1:",
+        "  sample.py:1: first",
+        "  sample.py:2: second",
+    ]
+
+
+@pytest.mark.parametrize("name", ["missing.py", "notes.txt"])
+def test_check_rejects_an_invalid_target(tmp_path: Path, name: str) -> None:
+    (tmp_path / "notes.txt").touch()
+    result = _run(tmp_path, "check", name)
+    assert (result.returncode, result.stdout) == (2, "")
+    assert result.stderr.startswith(f"{name}:")
+
+
 def test_usage_errors(tmp_path: Path) -> None:
-    for args in ((), ("bogus",), ("check", "extra\x1b")):
+    for args in ((), ("bogus",), ("check", ".", "extra\x1b")):
         result = _run(tmp_path, *args)
         assert (result.returncode, result.stdout) == (2, "")
         assert "usage:" in result.stderr

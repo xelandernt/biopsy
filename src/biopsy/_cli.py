@@ -2,6 +2,7 @@
 
 import argparse
 import os
+import stat
 import sys
 import tokenize
 from codecs import BOM_UTF8
@@ -49,8 +50,10 @@ class _ArgumentParser(argparse.ArgumentParser):
         super().error(_for_stream(_visible(message), sys.stderr))
 
 
-def _python_files(on_error: Callable[[Path, OSError], None]) -> Iterator[Path]:
-    pending = [Path(".")]
+def _python_files(
+    root: Path, on_error: Callable[[Path, OSError], None]
+) -> Iterator[Path]:
+    pending = [root]
     while pending:
         directory = pending.pop()
         try:
@@ -114,7 +117,7 @@ def _read_source(path: Path) -> str:
             return file.read()
 
 
-def _check() -> int:
+def _check(target: Path) -> int:
     from ._native import ScanSession
 
     session = ScanSession()
@@ -132,7 +135,25 @@ def _check() -> int:
     def report_io(path: Path, exc: OSError) -> None:
         report(_display_path(path.as_posix()), exc.strerror or str(exc))
 
-    for path in _python_files(report_io):
+    try:
+        mode = target.lstat().st_mode
+    except OSError as exc:
+        report_io(target, exc)
+        return 2
+    if stat.S_ISDIR(mode):
+        files = _python_files(target, report_io)
+    elif stat.S_ISREG(mode) and target.name.endswith(".py"):
+        files = iter((target,))
+    else:
+        message = (
+            "cannot scan a symlink"
+            if stat.S_ISLNK(mode)
+            else "expected a directory or a .py file"
+        )
+        report(_display_path(target.as_posix()), message)
+        return 2
+
+    for path in files:
         relative = path.as_posix()
         display = _display_path(relative)
         if display != relative:
@@ -176,13 +197,17 @@ def _check() -> int:
 def main(argv: Sequence[str] | None = None) -> int:
     parser = _ArgumentParser(prog="biopsy", description="Check Python code.")
     commands = parser.add_subparsers(dest="command", required=True)
-    commands.add_parser(
-        "check",
-        help="find duplicate Python functions under the current directory",
-        allow_abbrev=False,
+    check = commands.add_parser(
+        "check", help="find duplicate Python functions", allow_abbrev=False
     )
-    parser.parse_args(argv)
-    return _check()
+    check.add_argument(
+        "path",
+        type=Path,
+        nargs="?",
+        default=Path("."),
+        help="directory or .py file to scan (default: current directory)",
+    )
+    return _check(parser.parse_args(argv).path)
 
 
 if __name__ == "__main__":
