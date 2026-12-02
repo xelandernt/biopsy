@@ -1,0 +1,335 @@
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+from biopsy import _cli
+
+
+def _run(directory: Path, *args: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        [sys.executable, "-m", "biopsy._cli", *args],
+        cwd=directory,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        env={**os.environ, "PYTHONIOENCODING": "utf-8", "PYTHON_COLORS": "0"},
+        check=False,
+        timeout=30,
+    )
+
+
+def test_clean_with_no_python_files_or_no_duplicates(tmp_path: Path) -> None:
+    (tmp_path / "ignored.txt").write_text("not Python!", encoding="utf-8")
+    empty = _run(tmp_path, "check")
+    (tmp_path / "single.py").write_text("def unique(): pass\n", encoding="utf-8")
+    unique = _run(tmp_path, "check")
+    for result in (empty, unique):
+        assert (result.returncode, result.stdout, result.stderr) == (0, "", "")
+
+
+def test_recursive_groups_are_sorted_repeatable_and_read_only(tmp_path: Path) -> None:
+    (tmp_path / "tests").mkdir()
+    sources = {
+        "z.py": "def third(item): return item.total\ndef last(value): return value + 1\n",
+        "tests/case.py": "\n# formatting differs\ndef second(y):\n    return (y.total)\n",
+        "a.py": "def first(x): return x.total\ndef add(a): return a + 1\n",
+        ".gitignore": "tests/\n",
+    }
+    for path, source in sources.items():
+        (tmp_path / path).write_text(source, encoding="utf-8")
+
+    expected = (
+        "Duplicate group 1:\n"
+        "  a.py:1: first\n"
+        "  tests/case.py:3: second\n"
+        "  z.py:1: third\n"
+        "Duplicate group 2:\n"
+        "  a.py:2: add\n"
+        "  z.py:2: last\n"
+    )
+    for _ in range(2):
+        result = _run(tmp_path, "check")
+        assert (result.returncode, result.stdout, result.stderr) == (1, expected, "")
+    assert {
+        file.relative_to(tmp_path).as_posix(): file.read_text(encoding="utf-8")
+        for file in tmp_path.rglob("*")
+        if file.is_file()
+    } == sources
+
+
+def test_groups_async_methods_and_nested_functions(tmp_path: Path) -> None:
+    (tmp_path / "mixed.py").write_text(
+        "class Reader:\n"
+        "    async def method(self): return self.total\n"
+        "def enclosing():\n"
+        "    async def nested(arg): return arg.total\n"
+        "async def module(arg): return arg.total\n"
+        "def sync(arg): return arg.total\n",
+        encoding="utf-8",
+    )
+    result = _run(tmp_path, "check")
+    assert (result.returncode, result.stderr) == (1, "")
+    header, method, nested, module = result.stdout.splitlines()
+    assert header == "Duplicate group 1:"
+    assert method == "  mixed.py:2: Reader.method"
+    assert nested in (
+        "  mixed.py:4: enclosing.nested",
+        "  mixed.py:4: enclosing.<locals>.nested",
+    )
+    assert module == "  mixed.py:5: module"
+
+
+def test_nested_captures_are_relative_to_the_compared_function(tmp_path: Path) -> None:
+    (tmp_path / "nested.py").write_text(
+        "def outer(x):\n"
+        "    def inner(): return x\n"
+        "    return inner\n"
+        "def equivalent(y):\n"
+        "    def renamed(): return y\n"
+        "    return renamed\n",
+        encoding="utf-8",
+    )
+    result = _run(tmp_path, "check")
+    assert (result.returncode, result.stderr) == (1, "")
+    assert result.stdout.splitlines() == [
+        "Duplicate group 1:",
+        "  nested.py:1: outer",
+        "  nested.py:4: equivalent",
+    ]
+
+
+def test_binding_reuse_and_fixed_names_remain_significant(tmp_path: Path) -> None:
+    (tmp_path / "distinct.py").write_text(
+        "def repeated(x, y): return x.total + x.total\n"
+        "def different(x, y): return x.total + y.total\n"
+        "def different_attribute(u, v): return u.price + u.price\n"
+        "def global_name(): return tax\n"
+        "def other_global(): return discount\n",
+        encoding="utf-8",
+    )
+    result = _run(tmp_path, "check")
+    assert (result.returncode, result.stdout, result.stderr) == (0, "", "")
+
+
+def test_parse_and_scope_errors_take_precedence_over_duplicates(tmp_path: Path) -> None:
+    (tmp_path / "parsed.py").write_text(
+        "def first(a): return a\ndef second(b): return b\n", encoding="utf-8"
+    )
+    (tmp_path / "bad_parse.py").write_text(
+        "def hidden(x): return x\ndef broken(:\n", encoding="utf-8"
+    )
+    (tmp_path / "bad_scope.py").write_text(
+        "def invalid():\n    nonlocal missing\n    return missing\n", encoding="utf-8"
+    )
+    result = _run(tmp_path, "check")
+    assert result.returncode == 2
+    assert "bad_parse.py:2:" in result.stderr
+    assert "bad_scope.py:2:" in result.stderr
+    assert result.stdout.splitlines() == [
+        "Duplicate group 1:",
+        "  parsed.py:1: first",
+        "  parsed.py:2: second",
+    ]
+
+
+@pytest.mark.parametrize(
+    "invalid_line",
+    ['value = "\x00"', "value = 1" + " + 1" * 10_000],
+    ids=["nul-in-string", "deep-binary-tree"],
+)
+def test_unsafe_source_is_reported_without_losing_other_groups(
+    tmp_path: Path, invalid_line: str
+) -> None:
+    (tmp_path / "bad.py").write_text(
+        f"def hidden(x): return x\n\n{invalid_line}\n", encoding="utf-8"
+    )
+    (tmp_path / "good_a.py").write_text("def first(a): return a\n", encoding="utf-8")
+    (tmp_path / "good_b.py").write_text("def second(b): return b\n", encoding="utf-8")
+
+    result = _run(tmp_path, "check")
+    assert result.returncode == 2, result.stderr
+    assert result.stderr.startswith("bad.py:")
+    assert result.stdout.splitlines() == [
+        "Duplicate group 1:",
+        "  good_a.py:1: first",
+        "  good_b.py:1: second",
+    ]
+
+
+def test_pep263_and_decode_errors(tmp_path: Path) -> None:
+    (tmp_path / "latin.py").write_bytes(
+        '# coding: latin-1\ndef first(): return "café"\n'.encode("latin-1")
+    )
+    (tmp_path / "utf8.py").write_text(
+        'def second(): return "café"\n', encoding="utf-8-sig"
+    )
+    (tmp_path / "bad_decode.py").write_bytes(b"# comment\n\n# \xff\n")
+    (tmp_path / "bad_cookie.py").write_bytes(b"# coding: biopsy-unknown\n")
+    result = _run(tmp_path, "check")
+    assert result.returncode == 2
+    assert "bad_decode.py:" in result.stderr
+    assert "bad_cookie.py:" in result.stderr
+    assert result.stdout.splitlines() == [
+        "Duplicate group 1:",
+        "  latin.py:2: first",
+        "  utf8.py:1: second",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("separator", "ending"),
+    [(b"\n", b"\n"), (b"\r\n", b"\r\n"), (b"\r", b"\r"), (b"\r", b"\r\n")],
+    ids=["lf", "crlf", "cr", "mixed"],
+)
+@pytest.mark.parametrize("first_line", [b"", b"# leading comment"])
+def test_second_line_encoding_cookie(
+    tmp_path: Path, first_line: bytes, separator: bytes, ending: bytes
+) -> None:
+    (tmp_path / "latin.py").write_bytes(
+        first_line
+        + separator
+        + b"# coding: latin-1"
+        + ending
+        + b'def first(): return "caf\xe9"'
+        + ending
+    )
+    (tmp_path / "utf8.py").write_text('def second(): return "café"\n', encoding="utf-8")
+    result = _run(tmp_path, "check")
+    assert (result.returncode, result.stderr) == (1, "")
+    assert result.stdout.splitlines() == [
+        "Duplicate group 1:",
+        "  latin.py:3: first",
+        "  utf8.py:1: second",
+    ]
+
+
+def test_third_line_encoding_cookie_is_ignored_with_bare_cr(tmp_path: Path) -> None:
+    (tmp_path / "ignored_cookie.py").write_bytes(
+        b"# leading comment\r\r# coding: biopsy-unknown\rdef unique(): pass\r"
+    )
+    result = _run(tmp_path, "check")
+    assert (result.returncode, result.stdout, result.stderr) == (0, "", "")
+
+    (tmp_path / "late_latin.py").write_bytes(
+        b'# leading comment\r\r# coding: latin-1\rdef unique(): return "caf\xe9"\r'
+    )
+    result = _run(tmp_path, "check")
+    assert (result.returncode, result.stdout) == (2, "")
+    assert result.stderr.startswith("late_latin.py:")
+
+
+def test_bom_and_second_line_encoding_cookie_with_bare_cr(tmp_path: Path) -> None:
+    (tmp_path / "match.py").write_text(
+        '# comment\r# coding: utf-8\rdef unique(): return "café"\r',
+        encoding="utf-8-sig",
+    )
+    match = _run(tmp_path, "check")
+    assert (match.returncode, match.stdout, match.stderr) == (0, "", "")
+
+    (tmp_path / "conflict.py").write_text(
+        "# comment\r# coding: latin-1\rdef unique(): pass\r", encoding="utf-8-sig"
+    )
+    conflict = _run(tmp_path, "check")
+    assert (conflict.returncode, conflict.stdout) == (2, "")
+    assert conflict.stderr.startswith("conflict.py:")
+    assert "encoding problem" in conflict.stderr
+
+
+def test_excluded_directories_are_not_scanned(tmp_path: Path) -> None:
+    for name in (".git", ".venv", "__pycache__", ".ruff_cache"):
+        directory = tmp_path / "child" / name
+        directory.mkdir(parents=True)
+        (directory / "broken.py").write_text("def broken(:\n", encoding="utf-8")
+    result = _run(tmp_path, "check")
+    assert (result.returncode, result.stdout, result.stderr) == (0, "", "")
+
+
+def test_file_and_directory_symlinks_are_not_scanned(tmp_path: Path) -> None:
+    project = tmp_path / "project"
+    project.mkdir()
+    external = tmp_path / "external"
+    external.mkdir()
+    bad = external / "bad.py"
+    bad.write_text("def broken(:\n", encoding="utf-8")
+    try:
+        (project / "file.py").symlink_to(bad)
+        (project / "directory").symlink_to(external, target_is_directory=True)
+        (project / "dangling.py").symlink_to(tmp_path / "missing.py")
+    except (NotImplementedError, OSError):
+        pytest.skip("symlinks are unavailable")
+    result = _run(project, "check")
+    assert (result.returncode, result.stdout, result.stderr) == (0, "", "")
+
+
+def test_io_errors_are_reported_and_scan_continues(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    (tmp_path / "blocked").mkdir()
+    (tmp_path / "unreadable.py").touch()
+    (tmp_path / "good.py").write_text(
+        "def first(a): return a\ndef second(b): return b\n", encoding="utf-8"
+    )
+    monkeypatch.chdir(tmp_path)
+    scandir = os.scandir
+    read_source = _cli._read_source
+
+    def scan(path: Path):
+        if path == Path("blocked"):
+            raise PermissionError("cannot traverse")
+        return scandir(path)
+
+    def read(path: Path) -> str:
+        if path == Path("unreadable.py"):
+            raise PermissionError("cannot read")
+        return read_source(path)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(_cli.os, "scandir", scan)
+        patch.setattr(_cli, "_read_source", read)
+        assert _cli.main(["check"]) == 2
+    captured = capsys.readouterr()
+    assert "blocked: cannot traverse" in captured.err
+    assert "unreadable.py: cannot read" in captured.err
+    assert "  good.py:1: first" in captured.out
+    assert "  good.py:2: second" in captured.out
+
+
+@pytest.mark.skipif(
+    os.name == "nt", reason="Windows disallows control characters in paths"
+)
+def test_control_sequences_are_not_emitted_verbatim(tmp_path: Path) -> None:
+    (tmp_path / "bad\n\x1b.py").write_text("def invalid(:\n", encoding="utf-8")
+    (tmp_path / "good\n\x1b.py").write_text(
+        "def first(): pass\ndef second(): pass\n", encoding="utf-8"
+    )
+    result = _run(tmp_path, "check")
+    assert result.returncode == 2
+    assert r"good\n\x1b.py:1: first" in result.stdout
+    assert r"bad\n\x1b.py:1:" in result.stderr
+    assert "\x1b" not in result.stdout + result.stderr
+
+
+def test_surrogate_path_does_not_collide_with_literal_escape(tmp_path: Path) -> None:
+    try:
+        (tmp_path / "odd\udcff.py").write_text("def first(): pass\n", encoding="utf-8")
+    except (OSError, UnicodeError):
+        pytest.skip("filesystem does not allow this surrogate path")
+    (tmp_path / r"odd\udcff.py").write_text("def second(): pass\n", encoding="utf-8")
+    result = _run(tmp_path, "check")
+    assert (result.returncode, result.stderr) == (1, "")
+    assert result.stdout.splitlines() == [
+        "Duplicate group 1:",
+        r"  odd\\udcff.py:1: second",
+        r"  odd\udcff.py:1: first",
+    ]
+
+
+def test_usage_errors(tmp_path: Path) -> None:
+    for args in ((), ("bogus",), ("check", "extra\x1b")):
+        result = _run(tmp_path, *args)
+        assert (result.returncode, result.stdout) == (2, "")
+        assert "usage:" in result.stderr
+        assert "\x1b" not in result.stderr

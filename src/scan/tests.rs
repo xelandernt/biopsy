@@ -1,0 +1,107 @@
+use std::hash::{BuildHasherDefault, Hasher};
+
+use super::Scanner;
+
+#[test]
+fn rejects_deep_binary_chains_before_collecting_any_functions() {
+    let mut scanner = Scanner::default();
+    let shallow = "def copy():\n    return 42\n";
+    assert!(scanner.add_file("shallow.py", shallow).is_empty());
+
+    for terms in [10_000, 100_000] {
+        let chain = format!("{}1", "1 +\n    ".repeat(terms - 1));
+        let valid = format!("{shallow}def deep():\n    return ({chain})\n");
+        // Ruff can discard the invalid keyword name during error recovery.
+        let invalid = format!("{shallow}f({chain}=0)\n");
+        for source in [valid, invalid] {
+            let diagnostics = scanner.add_file("deep.py", &source);
+            assert_eq!(diagnostics.len(), 1);
+            assert!(diagnostics[0].1.contains("nesting budget"));
+        }
+    }
+    assert!(scanner.groups().is_empty());
+}
+
+#[test]
+fn bounds_nested_suites_but_not_wide_literal_lists_or_long_files() {
+    let mut scanner = Scanner::default();
+    let mut nested = String::new();
+    for depth in 0..100 {
+        nested.push_str(&" ".repeat(depth));
+        nested.push_str("if True:\n");
+    }
+    nested.push_str(&" ".repeat(100));
+    nested.push_str("pass\n");
+    let diagnostics = scanner.add_file("nested.py", &nested);
+    assert_eq!(diagnostics.len(), 1);
+    assert!(diagnostics[0].1.contains("nesting budget"));
+
+    let wide = format!("[{}]\n{}", "1, ".repeat(10_000), "pass\n".repeat(10_000));
+    assert!(scanner.add_file("wide.py", &wide).is_empty());
+}
+
+#[test]
+fn nul_rejects_the_whole_file_at_the_first_physical_offending_line() {
+    let mut scanner = Scanner::default();
+    let function = "def copy():\r\n    return 42\r";
+    assert!(scanner.add_file("valid.py", function).is_empty());
+
+    for (tail, expected_line) in [
+        ("#\0\n#\0", 3),
+        ("s = '''\ninside\0 a string'''", 4),
+        ("\n# another line\r\0", 4),
+    ] {
+        let diagnostics = scanner.add_file("nul.py", &format!("{function}{tail}"));
+        assert_eq!(
+            diagnostics,
+            [(expected_line, "source contains a NUL byte".into())]
+        );
+    }
+    assert!(scanner.groups().is_empty());
+}
+
+#[test]
+fn reports_raw_identifier_spans_in_qualified_names() {
+    let mut scanner = Scanner::default();
+    let source = "class Klass:\r\n    def ﬀactory(self):\r\n        @decorator\r\n        async def 𝑓oo():\r\n            return 42\r\n";
+    assert!(scanner.add_file("unicode.py", source).is_empty());
+    assert!(
+        scanner
+            .add_file("plain.py", "@decorator\nasync def copy():\n    return 42\n")
+            .is_empty()
+    );
+    assert_eq!(
+        scanner.groups(),
+        [vec![
+            ("plain.py".into(), 2, "copy".into()),
+            ("unicode.py".into(), 4, "Klass.ﬀactory.𝑓oo".into()),
+        ]]
+    );
+}
+
+#[test]
+fn equal_hashes_do_not_merge_different_keys() {
+    #[derive(Default)]
+    struct ConstantHasher;
+
+    impl Hasher for ConstantHasher {
+        fn write(&mut self, _: &[u8]) {}
+
+        fn finish(&self) -> u64 {
+            0
+        }
+    }
+
+    let mut scanner = Scanner {
+        by_key: std::collections::HashMap::with_hasher(BuildHasherDefault::<ConstantHasher>::new()),
+    };
+    let source = "def first(x):\n    return x + 1\ndef different(x):\n    return x + 2\ndef last(y):\n    return y + 1\n";
+    assert!(scanner.add_file("collision.py", source).is_empty());
+    assert_eq!(
+        scanner.groups(),
+        [vec![
+            ("collision.py".into(), 1, "first".into()),
+            ("collision.py".into(), 5, "last".into()),
+        ]]
+    );
+}

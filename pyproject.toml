@@ -11,6 +11,9 @@ authors = [
 requires-python = ">=3.11"
 dependencies = []
 
+[project.scripts]
+biopsy = "biopsy._cli:main"
+
 [dependency-groups]
 dev = ["prek", "pytest", "ruff", "ty"]
 

@@ -1,7 +1,36 @@
 # biopsy
 
-`biopsy` is a Rust-backed Python package for checking Python code. The native
-extension is importable, but there are no checks or public functions yet.
+`biopsy` is a Rust-backed Python package for checking Python code.
+
+## Find duplicate functions
+
+```sh
+uv run biopsy check
+```
+
+Run `biopsy check` from the directory you want to scan. It finds duplicate
+functions, methods, and nested functions across `.py` files and reports each
+occurrence by relative path, definition line, and qualified name. It ignores
+formatting, comments, the function's own name, and consistent renames of
+parameters and local variables, but keeps differences such as attributes,
+captured names, and literal values.
+A match is a structural duplicate, not a proof of equivalent behavior.
+
+The scan does not change files or follow symlinks. It skips `.git`, `.hg`,
+`.svn`, `.venv`, `.nox`, `.tox`, `__pycache__`, `.mypy_cache`, `.pytest_cache`, and
+`.ruff_cache` directories, but does not read `.gitignore`.
+
+Exit status is `0` for a clean scan (including no Python files), `1` for duplicates,
+and `2` for usage or scan errors. Errors go to stderr and take precedence over
+duplicates, even when the check can report groups from the files it scanned.
+
+The scanner targets Python source syntax through 3.14, independently of the
+interpreter running it. It reports a scan error for constructs it cannot
+resolve safely (such as lambdas in annotations) or source that exceeds its
+nesting budget. It is not a substitute for CPython's compiler checks.
+
+See the [release-wheel measurements](docs/benchmarks/duplicate-python-functions.md)
+for the benchmark setup and results.
 
 ## Local development
 
@@ -30,8 +59,8 @@ just fmt    # Only format Python and Rust
 just        # List available recipes
 ```
 
-`cargo test` compiles the Rust test target; the Python smoke test verifies that
-`import biopsy` loads the compiled extension.
+`cargo test` covers structural keys, name resolution, and grouping. Pytest
+checks the installed extension and the command's reports and exit statuses.
 
 ## Build distributions
 
