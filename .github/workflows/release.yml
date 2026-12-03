@@ -67,11 +67,13 @@ jobs:
           CIBW_BUILD: 'cp311-* cp312-* cp313-* cp314-*'
           CIBW_SKIP: '*-musllinux_*'
           CIBW_TEST_COMMAND: python -c "import biopsy._native" && biopsy --help
-          # Linux wheels are built in manylinux containers, not on the host.
+          # Install Rust inside manylinux and bypass the development-only
+          # Clippy/rustfmt components from rust-toolchain.toml.
           CIBW_BEFORE_ALL_LINUX: >-
             curl --retry 3 -fsSLo /tmp/rustup-init.sh https://sh.rustup.rs &&
-            sh /tmp/rustup-init.sh -y --profile minimal --no-modify-path
-          CIBW_ENVIRONMENT_LINUX: 'PATH="$HOME/.cargo/bin:$PATH"'
+            sh /tmp/rustup-init.sh -y --default-toolchain stable --profile minimal --no-modify-path &&
+            rustc --version
+          CIBW_ENVIRONMENT_LINUX: 'RUSTUP_TOOLCHAIN=stable PATH="$HOME/.cargo/bin:$PATH"'
           MACOSX_DEPLOYMENT_TARGET: '11.0'
       - name: Verify all four CPython wheels were built
         shell: bash
