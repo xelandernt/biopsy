@@ -1,0 +1,108 @@
+name: Publish to PyPI
+
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+jobs:
+  sdist:
+    name: Build source distribution
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    outputs:
+      filename: ${{ steps.build.outputs.filename }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # setuptools-scm reads Git history and tags.
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e # v10.4.1
+      - id: build
+        name: Build and verify tag-derived version
+        env:
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+        run: |
+          uv build --sdist --out-dir dist
+          filename="biopsy-${RELEASE_TAG#v}.tar.gz"
+          if [[ ! -f "dist/$filename" ]]; then
+            echo 'The release tag must match the built package version (for example, v0.1.0).'
+            exit 1
+          fi
+          echo "filename=$filename" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sdist
+          path: dist/*.tar.gz
+          if-no-files-found: error
+
+  wheels:
+    name: Wheels (${{ matrix.runner }}, ${{ matrix.arch }})
+    needs: sdist
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {runner: ubuntu-24.04, arch: x86_64}
+          - {runner: ubuntu-24.04-arm, arch: aarch64}
+          - {runner: macos-15-intel, arch: x86_64}
+          - {runner: macos-15, arch: arm64}
+          - {runner: windows-2025, arch: AMD64}
+          - {runner: windows-11-arm, arch: ARM64}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: sdist
+          path: source
+      - name: Build and smoke-test wheels from the release sdist
+        uses: pypa/cibuildwheel@f9b966cfadf4109556cadc5bb39ddb72d0ce664e # v4.3.5
+        with:
+          package-dir: source/${{ needs.sdist.outputs.filename }}
+        env:
+          CIBW_ARCHS: ${{ matrix.arch }}
+          CIBW_BUILD: 'cp311-* cp312-* cp313-* cp314-*'
+          CIBW_SKIP: '*-musllinux_*'
+          CIBW_TEST_COMMAND: python -c "import biopsy._native" && biopsy --help
+          # Linux wheels are built in manylinux containers, not on the host.
+          CIBW_BEFORE_ALL_LINUX: >-
+            curl --retry 3 -fsSLo /tmp/rustup-init.sh https://sh.rustup.rs &&
+            sh /tmp/rustup-init.sh -y --profile minimal --no-modify-path
+          CIBW_ENVIRONMENT_LINUX: 'PATH="$HOME/.cargo/bin:$PATH"'
+          MACOSX_DEPLOYMENT_TARGET: '11.0'
+      - name: Verify all four CPython wheels were built
+        shell: bash
+        run: |
+          shopt -s nullglob
+          for python in cp311 cp312 cp313 cp314; do
+            wheels=(wheelhouse/biopsy-*-${python}-*.whl)
+            if [[ ${#wheels[@]} -ne 1 ]]; then
+              echo "Expected exactly one wheel for $python, found ${#wheels[@]}."
+              exit 1
+            fi
+          done
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: wheels-${{ matrix.runner }}
+          path: wheelhouse/*.whl
+          if-no-files-found: error
+
+  publish:
+    name: Publish distributions
+    needs: [sdist, wheels]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment:
+      name: pypi
+      url: https://pypi.org/project/biopsy/
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: dist
+          merge-multiple: true
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3

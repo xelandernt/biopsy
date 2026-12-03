@@ -81,6 +81,8 @@ just        # List available recipes
 
 `cargo test` covers structural keys, name resolution, and grouping. Pytest
 checks the installed extension and the command's reports and exit statuses.
+GitHub Actions runs `just check` on pushes to `main` and pull requests targeting
+`main`.
 
 ## Build distributions
 
@@ -95,8 +97,22 @@ version and platform used to build them.
 The Python package version comes from Git through `setuptools-scm`, the same
 versioning engine used by `hatch-vcs`. A clean checkout at a tag such as `v0.1.0`
 builds version `0.1.0`. Untagged checkouts (including before the first tag) get
-a development version. Build releases from a clean checkout with Git tags
-available. A source distribution carries its version and can build a wheel
-without Git.
+a development version. A source distribution carries its version and can build
+a wheel without Git.
+
+## Publish a release
+
+1. Set up [PyPI Trusted Publishing](https://docs.pypi.org/trusted-publishers/adding-a-publisher/)
+   for `biopsy`. If the project does not exist on PyPI yet, add a pending publisher.
+   Use GitHub owner `xelandernt`, repository `biopsy`, workflow `release.yml`, and
+   environment `pypi`. No PyPI API token is needed.
+2. Publish a GitHub Release from the `main` commit you want to ship, using a tag
+   that matches the package version (for example, `v0.1.0`). Pushing a tag alone
+   does not publish to PyPI.
+
+The release workflow builds one source distribution, builds and smoke-tests
+wheels from it, and publishes only after all builds pass. It ships CPython
+3.11–3.14 wheels for x86_64 and ARM64 on Linux (manylinux), macOS, and Windows.
+On platforms without a matching wheel, installation from source requires Rust.
 
 [MIT license](LICENSE).
