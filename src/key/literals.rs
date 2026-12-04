@@ -6,7 +6,7 @@ use ruff_python_ast::{
 };
 use ruff_text_size::Ranged;
 
-use super::{Encoder, ExpressionMode, WriteKey};
+use super::{Encoder, ExpressionMode, TokenKind, WriteKey};
 
 impl WriteKey for Number {
     fn write(&self, out: &mut Encoder<'_>) {
@@ -15,7 +15,7 @@ impl WriteKey for Number {
                 out.tag(0);
                 if let Some(value) = value.as_u64() {
                     out.tag(0);
-                    out.bytes.extend_from_slice(&value.to_le_bytes());
+                    out.number(&value.to_le_bytes());
                 } else {
                     out.tag(1);
                     // Ruff exposes overflowing integers in token spelling via Display.
@@ -24,12 +24,12 @@ impl WriteKey for Number {
             }
             Self::Float(value) => {
                 out.tag(1);
-                out.bytes.extend_from_slice(&value.to_bits().to_le_bytes());
+                out.number(&value.to_bits().to_le_bytes());
             }
             Self::Complex { real, imag } => {
                 out.tag(2);
-                out.bytes.extend_from_slice(&real.to_bits().to_le_bytes());
-                out.bytes.extend_from_slice(&imag.to_bits().to_le_bytes());
+                out.number(&real.to_bits().to_le_bytes());
+                out.number(&imag.to_bits().to_le_bytes());
             }
         }
     }
@@ -86,8 +86,10 @@ fn large_integer(token: &str) -> Vec<u8> {
 
 impl WriteKey for ExprBytesLiteral {
     fn write(&self, out: &mut Encoder<'_>) {
-        out.len(self.value.len());
+        out.write_len(self.value.len());
+        let start = out.bytes.len();
         out.bytes.extend(self.value.bytes());
+        out.token(TokenKind::Data, start);
     }
 }
 

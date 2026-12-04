@@ -1,6 +1,10 @@
 # Plan: Exact duplicate detection for Python functions
 
-Source of truth: [confirmed intent](docs/intent/duplicate-python-functions.md). This is a research and implementation plan, not an implementation. The release target is `uv run biopsy check`: recursively inspect Python source from the current directory; group duplicate module functions, class methods, and nested `def` / `async def` across files; print every occurrence with its path and line; fail when duplicates exist.
+This historical plan records the design of the original exact-duplicate check.
+See [how Biopsy matches Python functions](docs/function-matching.md) for the
+current exact and near-match algorithms and
+[project intent](docs/intent/duplicate-python-functions.md) for the original
+requirements.
 
 ## Recommendation
 

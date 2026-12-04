@@ -1,6 +1,6 @@
 //! Field schema for ruff_python_ast 0.0.10. Field order is part of the key.
 
-use super::{Encoder, WriteKey};
+use super::{Encoder, TokenKind, WriteKey};
 use ruff_python_ast::*;
 
 // Exhaustive destructuring (without `..`) forces a review when Ruff adds a
@@ -17,7 +17,8 @@ macro_rules! record {
         impl WriteKey for $ty {
             fn write(&self, out: &mut Encoder<'_>) {
                 let Self { $($($list,)? $($field,)?)* $($ignored: _,)* } = self;
-                $($(out.list($list);)? $($field.write(out);)?)*
+                $($(out.field_list($list, TokenKind::List(stringify!($list)));)?
+                  $($field.write_field(out, stringify!($field));)?)*
             }
         }
     };
@@ -34,7 +35,7 @@ macro_rules! variants {
                 enum Tag { $($variant),+ }
                 match self {
                     $(Self::$variant $(($payload))? => {
-                        out.tag(Tag::$variant as u8);
+                        out.variant::<Self>(Tag::$variant as u8);
                         $($payload.write(out);)?
                     })+
                 }
@@ -292,10 +293,10 @@ impl WriteKey for ExprTuple {
         if let [Expr::Name(marker), annotation] = elts.as_slice()
             && marker.id.as_str() == "\0stringized-annotation"
         {
-            out.tag(Tag::StringizedAnnotation as u8);
+            out.variant::<Self>(Tag::StringizedAnnotation as u8);
             out.write_stringized_annotation(annotation);
         } else {
-            out.tag(Tag::Tuple as u8);
+            out.variant::<Self>(Tag::Tuple as u8);
             out.list(elts);
             ctx.write(out);
         }

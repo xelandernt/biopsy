@@ -1,5 +1,9 @@
 # Duplicate Python functions: release-wheel baseline
 
+These measurements predate near matching. On current builds,
+`biopsy duplicates` selects the exact-only workload described here. See the
+[matching algorithms](../function-matching.md) for the current search pipeline.
+
 ## Build and installed-wheel verification
 
 - Biopsy: hardened, uncommitted integration worktree based on `0dd22c61db3a6a960c8cbc263e729a28b618f96068cfac17452c11274ede1583`, not that commit alone. Both wheels were rebuilt with the native nesting budget and bare-CR source decoding in place. They report `0.1.dev2+g0dd22c61d.d20261202`, the same version as the earlier pre-guard wheels; those wheels were not used.

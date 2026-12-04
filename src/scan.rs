@@ -12,19 +12,35 @@ use ruff_python_parser::lexer::lex;
 use ruff_python_parser::{Mode, ParseOptions, parse_unchecked};
 use ruff_text_size::Ranged;
 
-use crate::{key, scope::ScopeIndex};
+use crate::{
+    key,
+    scope::ScopeIndex,
+    similarity::{self, TokenInterner},
+};
 
 pub(super) type Diagnostic = (usize, String);
 pub(super) type Occurrence = (Arc<str>, usize, String);
+struct Candidate {
+    occurrences: Vec<Occurrence>,
+    tokens: Option<Arc<[usize]>>,
+}
 
 pub(super) struct Scanner<S = RandomState> {
-    by_key: HashMap<Box<[u8]>, Vec<Occurrence>, S>,
+    by_key: HashMap<Box<[u8]>, Candidate, S>,
+    interner: Option<TokenInterner>,
 }
 
 impl Default for Scanner {
     fn default() -> Self {
+        Self::new(false)
+    }
+}
+
+impl Scanner {
+    pub(super) fn new(compare_similar: bool) -> Self {
         Self {
             by_key: HashMap::new(),
+            interner: compare_similar.then(TokenInterner::default),
         }
     }
 }
@@ -93,9 +109,15 @@ impl<S: BuildHasher> Scanner<S> {
                 let mut normalized = definition.clone();
                 match scope.normalize(&mut normalized) {
                     Ok(()) => {
+                        let (key, tokens) =
+                            key::encode_function(&normalized, &source, self.interner.as_mut());
                         self.by_key
-                            .entry(key::function_key(&normalized, &source))
-                            .or_default()
+                            .entry(key)
+                            .or_insert_with(|| Candidate {
+                                occurrences: Vec::new(),
+                                tokens: self.interner.is_some().then(|| tokens.into()),
+                            })
+                            .occurrences
                             .push((
                                 Arc::clone(&path),
                                 line(def_offset(definition, parsed.tokens())),
@@ -116,14 +138,47 @@ impl<S: BuildHasher> Scanner<S> {
         let mut groups: Vec<_> = self
             .by_key
             .values()
-            .filter(|locations| locations.len() > 1)
-            .cloned()
+            .filter(|candidate| candidate.occurrences.len() > 1)
+            .map(|candidate| candidate.occurrences.clone())
             .collect();
         for group in &mut groups {
             group.sort_unstable();
         }
         groups.sort_unstable_by(|a, b| a[0].cmp(&b[0]));
         groups
+    }
+
+    pub(super) fn similarity_search(
+        &self,
+        threshold: u8,
+    ) -> (Vec<Vec<Occurrence>>, similarity::Search) {
+        if self.interner.is_none() {
+            return (Vec::new(), similarity::Search::new(Vec::new()));
+        }
+        let mut candidates: Vec<_> = self
+            .by_key
+            .values()
+            .filter_map(|candidate| {
+                let tokens = candidate.tokens.as_ref()?;
+                Some((
+                    tokens.len(),
+                    candidate.occurrences.iter().min(),
+                    candidate,
+                    tokens,
+                ))
+            })
+            .collect();
+        candidates.sort_unstable_by(|a, b| (a.0, a.1).cmp(&(b.0, b.1)));
+        let (groups, profiles) = candidates
+            .into_iter()
+            .map(|(_, _, candidate, tokens)| {
+                (
+                    candidate.occurrences.clone(),
+                    similarity::Profile::new(Arc::clone(tokens), threshold),
+                )
+            })
+            .unzip();
+        (groups, similarity::Search::new(profiles))
     }
 }
 

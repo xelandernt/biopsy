@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Never, TextIO
 
 _NON_ASCII_TO_QUESTION_MARK = bytes.maketrans(bytes(range(128, 256)), b"?" * 128)
+_DEFAULT_MIN_SIMILARITY = 90
 
 
 def _visible(text: str) -> str:
@@ -73,10 +74,10 @@ def _read_source(path: Path) -> str:
             return file.read()
 
 
-def _check(target: Path, respect_gitignore: bool) -> int:
+def _check(target: Path, respect_gitignore: bool, min_similarity: int) -> int:
     from ._native import ScanSession, discover_python_files
 
-    session = ScanSession()
+    session = ScanSession(min_similarity)
     unescaped_paths: dict[str, str] = {}
     had_error = False
 
@@ -142,39 +143,89 @@ def _check(target: Path, respect_gitignore: bool) -> int:
         display, line, name = item
         return unescaped_paths.get(display, display), line, name
 
+    def format_occurrence(item: tuple[str, int, str]) -> str:
+        display, line, name = item
+        return _for_stream(f"  {display}:{line}: {_visible(name)}\n", sys.stdout)
+
     groups = [sorted(group, key=occurrence_key) for group in session.groups()]
     groups.sort(key=lambda group: occurrence_key(group[0]))
     for number, group in enumerate(groups, 1):
-        print(f"Duplicate group {number}:")
-        for display, line, name in group:
-            print(_for_stream(f"  {display}:{line}: {_visible(name)}", sys.stdout))
+        print(f"Duplicate group {number} (100%):")
+        sys.stdout.writelines(map(format_occurrence, group))
+
+    candidates, search = session.similarity_search()
+    locations = []
+    for candidate in candidates:
+        candidate.sort(key=occurrence_key)
+        lines = "".join(map(format_occurrence, candidate))
+        locations.append((occurrence_key(candidate[0]), lines, len(candidate) > 1))
+
+    similar_count = 0
+    while (batch := search.next_batch()) is not None:
+        output = []
+        for score, left, right in batch:
+            first, second = locations[left], locations[right]
+            if first[0] > second[0]:
+                first, second = second, first
+            similar_count += 1
+            output.append(
+                f"Similar functions {similar_count} ({score // 100}.{score % 100:02d}%):\n"
+            )
+            output.append(first[1])
+            if first[2] or second[2]:
+                output.append("  matches\n")
+            output.append(second[1])
+        sys.stdout.writelines(output)
 
     if had_error:
         return 2
-    return 1 if groups else 0
+    return 1 if groups or similar_count else 0
+
+
+def _percentage(value: str) -> int:
+    try:
+        percentage = int(value)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError("expected an integer from 1 to 100") from exc
+    if not 1 <= percentage <= 100:
+        raise argparse.ArgumentTypeError("expected an integer from 1 to 100")
+    return percentage
 
 
 def main(argv: Sequence[str] | None = None) -> int:
     parser = _ArgumentParser(prog="biopsy", description="Check Python code.")
     commands = parser.add_subparsers(dest="command", required=True)
-    check = commands.add_parser(
-        "check", help="find duplicate Python functions", allow_abbrev=False
-    )
-    check.add_argument(
-        "path",
-        type=Path,
-        nargs="?",
-        default=Path("."),
-        help="directory or .py file to scan (default: current directory)",
-    )
-    check.add_argument(
-        "--respect-gitignore",
-        action=argparse.BooleanOptionalAction,
-        default=True,
-        help="apply .gitignore rules during directory scans (default: enabled)",
-    )
+    for command, help_text in (
+        ("check", "run all built-in checks"),
+        ("similar", "find similar Python functions"),
+        ("duplicates", "find exact structural duplicates"),
+    ):
+        scan = commands.add_parser(command, help=help_text, allow_abbrev=False)
+        scan.add_argument(
+            "path",
+            type=Path,
+            nargs="?",
+            default=Path("."),
+            help="directory or .py file to scan (default: current directory)",
+        )
+        scan.add_argument(
+            "--respect-gitignore",
+            action=argparse.BooleanOptionalAction,
+            default=True,
+            help="apply .gitignore rules during directory scans (default: enabled)",
+        )
+        if command == "duplicates":
+            scan.set_defaults(min_similarity=100)
+        else:
+            scan.add_argument(
+                "--min-similarity",
+                metavar="PERCENT",
+                type=_percentage,
+                default=_DEFAULT_MIN_SIMILARITY,
+                help="minimum similarity from 1 to 100 (default: %(default)s)",
+            )
     args = parser.parse_args(argv)
-    return _check(args.path, args.respect_gitignore)
+    return _check(args.path, args.respect_gitignore, args.min_similarity)
 
 
 if __name__ == "__main__":

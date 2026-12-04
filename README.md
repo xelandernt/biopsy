@@ -2,25 +2,41 @@
 
 `biopsy` is a Rust-backed Python package for checking Python code.
 
-## Find duplicate functions
+## Find similar and duplicate functions
 
 Pass a directory or a single `.py` file as a positional argument. If you omit
 it, Biopsy scans the current directory. Directories are scanned recursively.
 
 ```sh
 uv run biopsy check src/
-uv run biopsy check src/biopsy/_cli.py
+uv run biopsy similar src/ --min-similarity 95
+uv run biopsy duplicates src/biopsy/_cli.py
 uv run --project /path/to/biopsy biopsy check /path/to/another/project
 ```
 
 If Biopsy is installed on your `PATH`, you can run `biopsy check src/` directly.
 
-The check finds duplicate functions, methods, and nested functions across `.py`
-files and reports each occurrence by path, definition line, and
-qualified name. It ignores formatting, comments, the function's own name, and
-consistent renames of parameters and local variables, but keeps differences such
-as attributes, captured names, and literal values.
-A match is a structural duplicate, not a proof of equivalent behavior.
+`check` runs all built-in checks. Its function similarity check also runs
+directly as `similar`. Both default to **90%** and accept
+`--min-similarity PERCENT` from 1 to 100. Use `duplicates` or
+`--min-similarity 100` for exact structural duplicates.
+
+Biopsy compares whole functions, methods, and nested functions across `.py` files.
+It ignores formatting, comments, the function's own name, and consistent
+renames of parameters and local variables. It keeps attributes, captured names,
+and literal values in the comparison. Scores below 100% reflect how many
+edits it takes to align the normalized syntax tokens relative to the larger
+token count. The comparison tracks repeated uses of local bindings and
+distinguishes syntax roles such as the lower and upper bounds of a slice.
+Distinct implementations score below 100%, with scores rounded down to
+two decimal places.
+
+Each finding displays a score, with the path, definition line, and qualified
+name of every occurrence. Exact duplicates appear in 100% groups. A match
+below 100% compares two distinct implementations. If an implementation has
+multiple exact copies, the report lists them together on the same side.
+See [how Biopsy matches Python functions](docs/function-matching.md) for
+normalization, scoring, candidate filtering, and performance trade-offs.
 
 Directory scans honor `.gitignore` by default, including rules in parent and
 nested directories. Ignore rules stop at Git repository boundaries, including
@@ -40,7 +56,7 @@ during traversal even with `--no-respect-gitignore`. It does not read `.ignore`,
 Git's global excludes, or `.git/info/exclude`. If an ignore pattern cannot be
 matched safely, Biopsy reports a scan error rather than silently skipping files.
 
-Exit status is `0` for a clean scan (including no Python files), `1` for duplicates,
+Exit status is `0` for a clean scan (including no Python files), `1` for findings,
 and `2` for usage or scan errors. Errors go to stderr and take precedence over
 duplicates, even when the check can report groups from the files it scanned.
 
@@ -49,7 +65,7 @@ interpreter running it. It reports a scan error for constructs it cannot
 resolve safely (such as lambdas in annotations) or source that exceeds its
 nesting budget. It is not a substitute for CPython's compiler checks.
 
-See the [release-wheel measurements](docs/benchmarks/duplicate-python-functions.md)
+See the [exact-duplicate release-wheel measurements](docs/benchmarks/duplicate-python-functions.md)
 for the benchmark setup and results.
 
 ## Local development

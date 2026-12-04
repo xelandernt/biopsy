@@ -1,5 +1,8 @@
 # Intent: Detect duplicate Python functions
 
+The [function similarity intent](function-similarity.md) updates the command
+behavior. The matching rule below governs 100% similarity.
+
 - **Outcome:** `uv run biopsy check [path]` scans a `.py` file or recursively scans a directory for duplicate Python implementations. The current directory is the default. Directory scans honor `.gitignore` unless `--no-respect-gitignore` is passed; explicitly named files are checked regardless.
 - **User:** Python developers who want to catch copied logic locally or in CI.
 - **Why now:** The package scaffold is in place; duplicate detection is its first check.

@@ -4,6 +4,7 @@ mod discovery;
 mod key;
 mod scan;
 mod scope;
+mod similarity;
 
 #[pymodule]
 mod _native {
@@ -12,6 +13,9 @@ mod _native {
 
     use super::*;
     use crate::scan::{Diagnostic, Scanner};
+    use crate::similarity;
+
+    type Location = (String, usize, String);
 
     #[pyfunction]
     fn discover_python_files(
@@ -24,23 +28,32 @@ mod _native {
     }
 
     #[pyclass]
-    #[derive(Default)]
     struct ScanSession {
         scanner: Scanner,
+        min_similarity: u8,
     }
 
     #[pymethods]
     impl ScanSession {
         #[new]
-        fn new() -> Self {
-            Self::default()
+        #[pyo3(signature = (min_similarity=100))]
+        fn new(min_similarity: u8) -> PyResult<Self> {
+            if !(1..=100).contains(&min_similarity) {
+                return Err(pyo3::exceptions::PyValueError::new_err(
+                    "min_similarity must be between 1 and 100",
+                ));
+            }
+            Ok(Self {
+                scanner: Scanner::new(min_similarity < 100),
+                min_similarity,
+            })
         }
 
         fn add_file(&mut self, path: &str, source: &str) -> Vec<Diagnostic> {
             self.scanner.add_file(path, source)
         }
 
-        fn groups(&self) -> Vec<Vec<(String, usize, String)>> {
+        fn groups(&self) -> Vec<Vec<Location>> {
             self.scanner
                 .groups()
                 .into_iter()
@@ -51,6 +64,34 @@ mod _native {
                         .collect()
                 })
                 .collect()
+        }
+
+        fn similarity_search(&self, py: Python<'_>) -> (Vec<Vec<Location>>, SimilaritySearch) {
+            py.detach(|| {
+                let (groups, search) = self.scanner.similarity_search(self.min_similarity);
+                let groups = groups
+                    .into_iter()
+                    .map(|group| {
+                        group
+                            .into_iter()
+                            .map(|(path, line, name)| (path.to_string(), line, name))
+                            .collect()
+                    })
+                    .collect();
+                (groups, SimilaritySearch { search })
+            })
+        }
+    }
+
+    #[pyclass]
+    struct SimilaritySearch {
+        search: similarity::Search,
+    }
+
+    #[pymethods]
+    impl SimilaritySearch {
+        fn next_batch(&mut self, py: Python<'_>) -> Option<Vec<similarity::Match>> {
+            py.detach(|| self.search.next_batch())
         }
     }
 }
