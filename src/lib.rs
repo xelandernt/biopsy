@@ -51,8 +51,8 @@ mod _native {
             }
             let review = match review {
                 None => None,
-                Some("exception-fallback") => Some(ReviewCheck::ExceptionFallback),
-                Some("loop-io") => Some(ReviewCheck::LoopIo),
+                Some("exceptions") => Some(ReviewCheck::ExceptionFallback),
+                Some("loops") => Some(ReviewCheck::LoopIo),
                 Some(_) => {
                     return Err(pyo3::exceptions::PyValueError::new_err(
                         "unknown review check",

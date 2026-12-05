@@ -6,7 +6,7 @@
   operation, directly or through one statically resolved helper. Follow simple
   assignments and positional or keyword arguments. Require a direct `await`
   for async calls. Identify the loop value, the call, and the supporting location.
-- **Command** — `biopsy loop-io [path]` is advisory and exits 0 for findings
+- **Command** — `biopsy loops [path]` is advisory and exits 0 for findings
   or 2 for scan failures.
 - **Coverage** — Keep API identity, execution mode, and traced arguments in a
   declarative registry. Maintain the [supported call table](../loop-io.md)

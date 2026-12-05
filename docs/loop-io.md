@@ -1,6 +1,6 @@
 # Per-item I/O in Python loops
 
-Run `biopsy loop-io [path]` to find HTTP requests and SQL executions that can
+Run `biopsy loops [path]` to find HTTP requests and SQL executions that can
 run once per item. A finding identifies a loop variable and the I/O call that
 uses it. For a direct call, the secondary location is the loop header. When
 Biopsy follows a helper, it reports the helper call in the loop and the I/O

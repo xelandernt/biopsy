@@ -24,7 +24,7 @@ def items():
 """,
         encoding="utf-8",
     )
-    assert _cli.main(["exception-fallback"]) == 0
+    assert _cli.main(["exceptions"]) == 0
     assert capsys.readouterr().out == (
         "sample.py:6: except (CustomError, ValueError) returns [], which is also "
         "returned on a normal path (see sample.py:9)\n"
@@ -33,7 +33,7 @@ def items():
     assert capsys.readouterr().out == ""
 
     Path("invalid.py").write_text("def broken(", encoding="utf-8")
-    assert _cli.main(["exception-fallback", "--report-only"]) == 2
+    assert _cli.main(["exceptions", "--report-only"]) == 2
     captured = capsys.readouterr()
     assert "sample.py:6:" in captured.out
     assert "invalid.py:1:" in captured.err
@@ -84,5 +84,5 @@ def test_exception_fallback_requires_matching_reachable_explicit_returns(
         "def example():\n" + "".join(f"    {line}\n" for line in body.splitlines()),
         encoding="utf-8",
     )
-    assert _cli.main(["exception-fallback", str(path)]) == 0
+    assert _cli.main(["exceptions", str(path)]) == 0
     assert bool(capsys.readouterr().out) is expected

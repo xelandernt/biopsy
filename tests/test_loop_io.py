@@ -19,7 +19,7 @@ for item in items:
 """,
         encoding="utf-8",
     )
-    assert _cli.main(["loop-io"]) == 0
+    assert _cli.main(["loops"]) == 0
     assert capsys.readouterr().out == (
         "sample.py:5: loop value item reaches requests.get(), "
         "which can perform I/O per iteration (see sample.py:3)\n"
@@ -83,7 +83,7 @@ def test_loop_io_library_calls_and_exclusions(
         f"    for item in items:\n        {call}\n",
         encoding="utf-8",
     )
-    assert _cli.main(["loop-io", str(path)]) == 0
+    assert _cli.main(["loops", str(path)]) == 0
     assert bool(capsys.readouterr().out) is expected
 
 
@@ -102,7 +102,7 @@ requests.get(item)
 """,
         encoding="utf-8",
     )
-    assert _cli.main(["loop-io", str(path)]) == 0
+    assert _cli.main(["loops", str(path)]) == 0
     assert capsys.readouterr().out == ""
 
 
@@ -130,12 +130,12 @@ for user_id in ids:
 """,
         encoding="utf-8",
     )
-    assert _cli.main(["loop-io"]) == 0
+    assert _cli.main(["loops"]) == 0
     assert capsys.readouterr().out == (
         "app.py:4: loop value user_id reaches sqlalchemy.orm.Session.scalar() "
         "through load_user(), which can perform I/O per iteration (see queries.py:6)\n"
     )
-    assert _cli.main(["loop-io", "app.py"]) == 0
+    assert _cli.main(["loops", "app.py"]) == 0
     assert capsys.readouterr().out == ""
 
 
@@ -172,7 +172,7 @@ async def example(urls):
 """,
         encoding="utf-8",
     )
-    assert _cli.main(["loop-io"]) == 0
+    assert _cli.main(["loops"]) == 0
     assert capsys.readouterr().out == (
         "sample.py:20: loop value url reaches httpx.AsyncClient.get() through fetch(), "
         "which can perform I/O per iteration (see sample.py:5)\n"
@@ -202,5 +202,5 @@ for url in urls:
 """,
         encoding="utf-8",
     )
-    assert _cli.main(["loop-io", str(path)]) == 0
+    assert _cli.main(["loops", str(path)]) == 0
     assert capsys.readouterr().out == ""
