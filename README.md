@@ -15,6 +15,7 @@ uv run biopsy module-size src/ --max-module-lines 800
 uv run biopsy complexity src/ --max-complexity 12
 uv run biopsy protocols src/
 uv run biopsy exception-fallback src/
+uv run biopsy loop-io src/
 uv run biopsy check src/ --report-only
 uv run --project /path/to/biopsy biopsy check /path/to/another/project
 ```
@@ -31,6 +32,12 @@ their limits.
 literal as a normal path through its `try` statement. It prints both return
 locations. Use this advisory command separately from `check`. Findings exit
 0 and scan errors exit 2. See the [matching rules](docs/intent/exception-fallback.md).
+
+## Review I/O inside loops
+
+`loop-io` traces loop variables into supported HTTP requests and SQL execution
+calls. Use it as a separate advisory command. See the [supported APIs and
+examples](docs/loop-io.md).
 
 ## Find similar and duplicate functions
 

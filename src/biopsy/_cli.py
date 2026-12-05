@@ -76,7 +76,7 @@ def _read_source(path: Path) -> str:
             return file.read()
 
 
-def _protocol_module(path: Path, root: Path) -> tuple[str, bool]:
+def _module_identity(path: Path, root: Path) -> tuple[str, bool]:
     relative = path.relative_to(root)
     is_package = path.name == "__init__.py"
     parts = relative.parts[:-1]
@@ -137,14 +137,15 @@ def _check(
         report(_display_path(target.as_posix()), message)
         return 2
 
-    protocol_root = target if stat.S_ISDIR(mode) else target.parent
-    if protocol_mode is not None:
-        protocol_root = protocol_root.absolute()
+    module_root = target if stat.S_ISDIR(mode) else target.parent
+    index_modules = protocol_mode is not None or review == "loop-io"
+    if index_modules:
+        module_root = module_root.absolute()
         while (
-            protocol_root != protocol_root.parent
-            and (protocol_root / "__init__.py").is_file()
+            module_root != module_root.parent
+            and (module_root / "__init__.py").is_file()
         ):
-            protocol_root = protocol_root.parent
+            module_root = module_root.parent
 
     for raw_path, error in discovered:
         path = Path(raw_path)
@@ -173,8 +174,8 @@ def _check(
                 min_similarity is not None,
                 max_module_lines is not None,
                 max_complexity is not None,
-                _protocol_module(path.absolute(), protocol_root)
-                if protocol_mode is not None
+                _module_identity(path.absolute(), module_root)
+                if index_modules
                 else None,
             )
         except UnicodeError as exc:
@@ -313,6 +314,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             "exception-fallback",
             "find shared empty returns on exception and normal paths",
         ),
+        ("loop-io", "find per-item database or HTTP calls in loops"),
     ):
         scan = commands.add_parser(command, help=help_text, allow_abbrev=False)
         scan.add_argument(
@@ -389,7 +391,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         report_only=args.report_only,
         protocol_mode=args.protocol_mode,
         protocol_stdlib=args.protocol_stdlib,
-        review=args.command if args.command == "exception-fallback" else None,
+        review=args.command
+        if args.command in {"exception-fallback", "loop-io"}
+        else None,
     )
 
 

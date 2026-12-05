@@ -24,7 +24,7 @@ pub(super) struct Module {
 }
 
 impl Module {
-    fn line(&self, node: &impl Ranged) -> usize {
+    pub(super) fn line(&self, node: &impl Ranged) -> usize {
         self.newlines
             .partition_point(|&newline| newline < node.start().to_usize())
             + 1
@@ -85,7 +85,7 @@ pub(super) fn findings(modules: &[Module], structural: bool, stdlib: Stdlib) -> 
     index.findings(structural, stdlib)
 }
 
-type ScopeId = usize;
+pub(super) type ScopeId = usize;
 type ClassId = usize;
 
 #[derive(Clone)]
@@ -135,7 +135,7 @@ struct Function<'a> {
     node: &'a ast::StmtFunctionDef,
 }
 
-struct Index<'a> {
+pub(super) struct Index<'a> {
     files: Vec<&'a Module>,
     modules: HashMap<&'a str, Option<ScopeId>>,
     scopes: Vec<Scope<'a>>,
@@ -143,7 +143,7 @@ struct Index<'a> {
     functions: Vec<Function<'a>>,
 }
 
-enum Symbol<'a> {
+pub(super) enum Symbol<'a> {
     Class(ClassId),
     Function(usize),
     Parameter(ScopeId, &'a Expr),
@@ -157,7 +157,7 @@ enum Symbol<'a> {
 const RESOLUTION_LIMIT: usize = 64;
 
 impl<'a> Index<'a> {
-    fn new(files: Vec<&'a Module>) -> Self {
+    pub(super) fn new(files: Vec<&'a Module>) -> Self {
         let mut index = Self {
             files,
             modules: HashMap::new(),
@@ -185,6 +185,17 @@ impl<'a> Index<'a> {
             }
         }
         index
+    }
+
+    pub(super) fn suites(&self) -> impl Iterator<Item = (ScopeId, &'a [Stmt])> + '_ {
+        self.scopes
+            .iter()
+            .enumerate()
+            .map(|(id, scope)| (id, scope.body))
+    }
+
+    pub(super) fn module(&self, scope: ScopeId) -> &'a Module {
+        self.files[self.scopes[scope].file]
     }
 
     fn add_scope(
@@ -359,7 +370,7 @@ impl<'a> Index<'a> {
         }
     }
 
-    fn resolve(&self, scope: ScopeId, expr: &Expr) -> Option<Symbol<'a>> {
+    pub(super) fn resolve(&self, scope: ScopeId, expr: &Expr) -> Option<Symbol<'a>> {
         let path = expression_path(expr)?;
         self.local_path(scope, &path, RESOLUTION_LIMIT)
     }
@@ -671,8 +682,8 @@ fn expression_path(expr: &Expr) -> Option<String> {
 }
 
 #[derive(Default)]
-struct IndirectStores<'a> {
-    names: HashSet<&'a str>,
+pub(super) struct IndirectStores<'a> {
+    pub(super) names: HashSet<&'a str>,
 }
 
 impl<'a> Visitor<'a> for IndirectStores<'a> {

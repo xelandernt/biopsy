@@ -141,7 +141,7 @@ fn equal_hashes_do_not_merge_different_keys() {
     let mut scanner = Scanner {
         by_key: std::collections::HashMap::with_hasher(BuildHasherDefault::<ConstantHasher>::new()),
         interner: None,
-        protocol_modules: Vec::new(),
+        indexed_modules: Vec::new(),
         review: None,
         review_findings: Vec::new(),
     };
