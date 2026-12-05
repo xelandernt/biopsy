@@ -141,6 +141,7 @@ fn equal_hashes_do_not_merge_different_keys() {
     let mut scanner = Scanner {
         by_key: std::collections::HashMap::with_hasher(BuildHasherDefault::<ConstantHasher>::new()),
         interner: None,
+        protocol_modules: Vec::new(),
     };
     let source = "def first(x):\n    return x + 1\ndef different(x):\n    return x + 2\ndef last(y):\n    return y + 1\n";
     assert!(scanner.add_file("collision.py", source).is_empty());

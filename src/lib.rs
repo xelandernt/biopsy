@@ -4,6 +4,7 @@ mod complexity;
 mod discovery;
 mod key;
 mod module_size;
+mod protocols;
 mod scan;
 mod scope;
 mod similarity;
@@ -15,7 +16,7 @@ mod _native {
 
     use super::*;
     use crate::scan::{Diagnostic, ScanChecks, Scanner};
-    use crate::similarity;
+    use crate::{protocols, similarity};
 
     type Location = (String, usize, String);
     type FileChecks = (Vec<Diagnostic>, Option<usize>, Vec<(usize, String, usize)>);
@@ -56,6 +57,7 @@ mod _native {
             self.scanner.add_file(path, source)
         }
 
+        #[pyo3(signature = (path, source, similarity, module_size, complexity, protocol_module=None))]
         fn check_file(
             &mut self,
             path: &str,
@@ -63,6 +65,7 @@ mod _native {
             similarity: bool,
             module_size: bool,
             complexity: bool,
+            protocol_module: Option<(&str, bool)>,
         ) -> FileChecks {
             let result = self.scanner.check_file(
                 path,
@@ -72,8 +75,28 @@ mod _native {
                     module_size,
                     complexity,
                 },
+                protocol_module,
             );
             (result.diagnostics, result.module_lines, result.complexities)
+        }
+
+        fn protocol_findings(
+            &self,
+            py: Python<'_>,
+            structural: bool,
+            stdlib: &str,
+        ) -> PyResult<Vec<protocols::Finding>> {
+            let stdlib = match stdlib {
+                "none" => protocols::Stdlib::None,
+                "referenced" => protocols::Stdlib::Referenced,
+                "all" => protocols::Stdlib::All,
+                _ => {
+                    return Err(pyo3::exceptions::PyValueError::new_err(
+                        "expected none, referenced, or all for standard-library protocol coverage",
+                    ));
+                }
+            };
+            Ok(py.detach(|| self.scanner.protocol_findings(structural, stdlib)))
         }
 
         fn groups(&self) -> Vec<Vec<Location>> {

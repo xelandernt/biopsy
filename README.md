@@ -13,13 +13,14 @@ uv run biopsy similar src/ --min-similarity 95
 uv run biopsy duplicates src/biopsy/_cli.py
 uv run biopsy module-size src/ --max-module-lines 800
 uv run biopsy complexity src/ --max-complexity 12
+uv run biopsy protocols src/
 uv run biopsy check src/ --report-only
 uv run --project /path/to/biopsy biopsy check /path/to/another/project
 ```
 
 If Biopsy is installed on your `PATH`, you can run `biopsy check src/` directly.
 
-`check` runs similarity, module size, and cognitive complexity. Use
+`check` runs similarity, module size, cognitive complexity, and protocol checks. Use
 `--min-similarity`, `--max-module-lines`, and `--max-complexity` to override
 their limits.
 
@@ -73,6 +74,30 @@ clauses add neither points nor nesting, though expressions inside them
 are scored normally. Recursive calls carry the same score as other calls.
 These rules are based on the
 [Cognitive Complexity white paper](https://www.sonarsource.com/docs/CognitiveComplexity.pdf).
+
+## Find implicit protocol implementations
+
+`protocols` reports a class that satisfies a protocol without inheriting from
+it. By default, it requires a usage site that connects the class to the protocol,
+such as a typed return, annotated assignment, or argument to a function whose
+parameter is annotated with the protocol. Findings include the class location,
+protocol name, and a usage location when available.
+
+```sh
+uv run biopsy protocols src/
+uv run biopsy protocols src/ --protocol-mode structural
+uv run biopsy protocols src/ --protocol-mode structural --protocol-stdlib all
+```
+
+Structural mode also reports matches based on class members and method
+signatures alone. Both modes consider protocols defined in the scanned files.
+Set `--protocol-stdlib` to `referenced` (the default), `all`, or `none`.
+The standard-library catalog includes `typing.Supports*`, `io.Reader`,
+and `io.Writer`. The `check` command accepts the same options.
+
+Biopsy resolves imports within the selected files and uses static source
+analysis. Dynamic bindings, external project dependencies, and some type
+relationships can fall outside this check's analysis. The check leaves source files untouched.
 
 ## File selection and exit status
 

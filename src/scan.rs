@@ -13,7 +13,7 @@ use ruff_python_parser::{Mode, ParseOptions, parse_unchecked};
 use ruff_text_size::Ranged;
 
 use crate::{
-    complexity, key, module_size,
+    complexity, key, module_size, protocols,
     scope::ScopeIndex,
     similarity::{self, TokenInterner},
 };
@@ -51,6 +51,7 @@ struct Candidate {
 pub(super) struct Scanner<S = RandomState> {
     by_key: HashMap<Box<[u8]>, Candidate, S>,
     interner: Option<TokenInterner>,
+    protocol_modules: Vec<protocols::Module>,
 }
 
 impl Default for Scanner {
@@ -64,6 +65,7 @@ impl Scanner {
         Self {
             by_key: HashMap::new(),
             interner: compare_similar.then(TokenInterner::default),
+            protocol_modules: Vec::new(),
         }
     }
 }
@@ -78,6 +80,7 @@ impl<S: BuildHasher> Scanner<S> {
                 module_size: false,
                 complexity: false,
             },
+            None,
         )
         .diagnostics
     }
@@ -87,6 +90,7 @@ impl<S: BuildHasher> Scanner<S> {
         path: &str,
         source: &str,
         checks: ScanChecks,
+        protocol_module: Option<(&str, bool)>,
     ) -> FileResult {
         if let Some(offset) = source.find('\0') {
             let prefix = &source.as_bytes()[..offset];
@@ -148,51 +152,55 @@ impl<S: BuildHasher> Scanner<S> {
         let module_lines = checks
             .module_size
             .then(|| module_size::count(&source, body, parsed.tokens()));
-        if !checks.similarity && !checks.complexity {
-            return FileResult {
-                diagnostics,
-                module_lines,
-                ..FileResult::default()
-            };
-        }
-        let similarity = checks
-            .similarity
-            .then(|| (ScopeIndex::new(body), Arc::<str>::from(path)));
         let mut complexities = Vec::new();
-        let mut collector = Collector {
-            source: &source,
-            parents: Vec::new(),
-            function: |definition: &ast::StmtFunctionDef, qualified: String| {
-                let definition_line = line(def_offset(definition, parsed.tokens()));
-                if checks.complexity {
-                    complexities.push((
-                        definition_line,
-                        qualified.clone(),
-                        complexity::score(&definition.body),
-                    ));
-                }
-                let Some((scope, path)) = &similarity else {
-                    return;
-                };
-                let mut normalized = definition.clone();
-                match scope.normalize(&mut normalized) {
-                    Ok(()) => {
-                        let (key, tokens) =
-                            key::encode_function(&normalized, &source, self.interner.as_mut());
-                        self.by_key
-                            .entry(key)
-                            .or_insert_with(|| Candidate {
-                                occurrences: Vec::new(),
-                                tokens: self.interner.is_some().then(|| tokens.into()),
-                            })
-                            .occurrences
-                            .push((Arc::clone(path), definition_line, qualified));
+        if checks.similarity || checks.complexity {
+            let similarity = checks
+                .similarity
+                .then(|| (ScopeIndex::new(body), Arc::<str>::from(path)));
+            let mut collector = Collector {
+                source: &source,
+                parents: Vec::new(),
+                function: |definition: &ast::StmtFunctionDef, qualified: String| {
+                    let definition_line = line(def_offset(definition, parsed.tokens()));
+                    if checks.complexity {
+                        complexities.push((
+                            definition_line,
+                            qualified.clone(),
+                            complexity::score(&definition.body),
+                        ));
                     }
-                    Err(error) => diagnostics.push((line(error.offset), error.message)),
-                }
-            },
-        };
-        collector.visit_body(body);
+                    let Some((scope, path)) = &similarity else {
+                        return;
+                    };
+                    let mut normalized = definition.clone();
+                    match scope.normalize(&mut normalized) {
+                        Ok(()) => {
+                            let (key, tokens) =
+                                key::encode_function(&normalized, &source, self.interner.as_mut());
+                            self.by_key
+                                .entry(key)
+                                .or_insert_with(|| Candidate {
+                                    occurrences: Vec::new(),
+                                    tokens: self.interner.is_some().then(|| tokens.into()),
+                                })
+                                .occurrences
+                                .push((Arc::clone(path), definition_line, qualified));
+                        }
+                        Err(error) => diagnostics.push((line(error.offset), error.message)),
+                    }
+                },
+            };
+            collector.visit_body(body);
+        }
+        if let Some((name, is_package)) = protocol_module {
+            self.protocol_modules.push(protocols::Module {
+                path: path.to_owned(),
+                name: name.to_owned(),
+                is_package,
+                newlines,
+                syntax: parsed.into_syntax(),
+            });
+        }
         diagnostics.sort_unstable();
         diagnostics.dedup();
         FileResult {
@@ -200,6 +208,14 @@ impl<S: BuildHasher> Scanner<S> {
             module_lines,
             complexities,
         }
+    }
+
+    pub(super) fn protocol_findings(
+        &self,
+        structural: bool,
+        stdlib: protocols::Stdlib,
+    ) -> Vec<protocols::Finding> {
+        protocols::findings(&self.protocol_modules, structural, stdlib)
     }
 
     pub(super) fn groups(&self) -> Vec<Vec<Occurrence>> {
@@ -254,7 +270,7 @@ impl<S: BuildHasher> Scanner<S> {
 /// parser can build deep trees iteratively (e.g. `a + b + c + ...`), but even
 /// rejecting such a tree after parsing would recursively drop it. Ruff can
 /// also discard subtrees during error recovery, before handing us the AST.
-fn exceeds_nesting_budget(source: &str) -> bool {
+pub(super) fn exceeds_nesting_budget(source: &str) -> bool {
     const BUDGET: usize = 256;
     // Nested suites add AST levels even when their headers are on separate
     // logical lines. Cover compound nodes and wrappers (e.g. `match`/`case`,
