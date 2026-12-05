@@ -1,7 +1,9 @@
 use pyo3::prelude::*;
 
+mod complexity;
 mod discovery;
 mod key;
+mod module_size;
 mod scan;
 mod scope;
 mod similarity;
@@ -12,10 +14,11 @@ mod _native {
     use std::path::PathBuf;
 
     use super::*;
-    use crate::scan::{Diagnostic, Scanner};
+    use crate::scan::{Diagnostic, ScanChecks, Scanner};
     use crate::similarity;
 
     type Location = (String, usize, String);
+    type FileChecks = (Vec<Diagnostic>, Option<usize>, Vec<(usize, String, usize)>);
 
     #[pyfunction]
     fn discover_python_files(
@@ -51,6 +54,26 @@ mod _native {
 
         fn add_file(&mut self, path: &str, source: &str) -> Vec<Diagnostic> {
             self.scanner.add_file(path, source)
+        }
+
+        fn check_file(
+            &mut self,
+            path: &str,
+            source: &str,
+            similarity: bool,
+            module_size: bool,
+            complexity: bool,
+        ) -> FileChecks {
+            let result = self.scanner.check_file(
+                path,
+                source,
+                ScanChecks {
+                    similarity,
+                    module_size,
+                    complexity,
+                },
+            );
+            (result.diagnostics, result.module_lines, result.complexities)
         }
 
         fn groups(&self) -> Vec<Vec<Location>> {

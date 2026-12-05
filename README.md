@@ -2,7 +2,7 @@
 
 `biopsy` is a Rust-backed Python package for checking Python code.
 
-## Find similar and duplicate functions
+## Run checks
 
 Pass a directory or a single `.py` file as a positional argument. If you omit
 it, Biopsy scans the current directory. Directories are scanned recursively.
@@ -11,13 +11,22 @@ it, Biopsy scans the current directory. Directories are scanned recursively.
 uv run biopsy check src/
 uv run biopsy similar src/ --min-similarity 95
 uv run biopsy duplicates src/biopsy/_cli.py
+uv run biopsy module-size src/ --max-module-lines 800
+uv run biopsy complexity src/ --max-complexity 12
+uv run biopsy check src/ --report-only
 uv run --project /path/to/biopsy biopsy check /path/to/another/project
 ```
 
 If Biopsy is installed on your `PATH`, you can run `biopsy check src/` directly.
 
-`check` runs all built-in checks. Its function similarity check also runs
-directly as `similar`. Both default to **90%** and accept
+`check` runs similarity, module size, and cognitive complexity. Use
+`--min-similarity`, `--max-module-lines`, and `--max-complexity` to override
+their limits.
+
+## Find similar and duplicate functions
+
+The function similarity check also runs directly as `similar`. Both
+`check` and `similar` default to **90%** and accept
 `--min-similarity PERCENT` from 1 to 100. Use `duplicates` or
 `--min-similarity 100` for exact structural duplicates.
 
@@ -38,6 +47,35 @@ multiple exact copies, the report lists them together on the same side.
 See [how Biopsy matches Python functions](docs/function-matching.md) for
 normalization, scoring, candidate filtering, and performance trade-offs.
 
+## Check module size and cognitive complexity
+
+`module-size` reports `.py` files above **1,000 counted lines** by default.
+It excludes blank lines, comment-only lines, and lines containing only a
+module, class, or function docstring. Code with an inline comment counts, as
+do nonblank lines in multiline strings used as data.
+
+`complexity` reports scores above **15** by default. Each named function
+starts at zero and is scored from its own body, including async functions,
+methods, and nested helpers. A nested helper contributes to its own score.
+
+| Syntax | Score |
+| --- | --- |
+| `if`, `for`, `async for`, `while`, `match`, `except`, `except*`, conditional expression | **1 + current nesting depth** |
+| `elif` and `else` on an `if`, loop, or `try` | **1**, regardless of depth |
+| Boolean expressions | **1** for each consecutive run of `and` or `or` in source order. For example, `a and b and c` adds 1 and `a and b or c` adds 2. |
+| `try`, `finally`, `with`, `async with`, calls, and ordinary early exits | **0** for the constructs themselves |
+
+Bodies of branches, loops, and handlers increase nesting by one level. A `match` counts once
+and increases nesting for case guards and bodies. Cases and guards add no
+points of their own. Conditional expressions increase nesting for their
+subexpressions, and lambdas increase nesting for their bodies. Comprehension
+clauses add neither points nor nesting, though expressions inside them
+are scored normally. Recursive calls carry the same score as other calls.
+These rules are based on the
+[Cognitive Complexity white paper](https://www.sonarsource.com/docs/CognitiveComplexity.pdf).
+
+## File selection and exit status
+
 Directory scans honor `.gitignore` by default, including rules in parent and
 nested directories. Ignore rules stop at Git repository boundaries, including
 linked worktrees and submodules. Biopsy does not need Git installed. An explicitly named
@@ -57,13 +95,15 @@ Git's global excludes, or `.git/info/exclude`. If an ignore pattern cannot be
 matched safely, Biopsy reports a scan error rather than silently skipping files.
 
 Exit status is `0` for a clean scan (including no Python files), `1` for findings,
-and `2` for usage or scan errors. Errors go to stderr and take precedence over
-duplicates, even when the check can report groups from the files it scanned.
+and `2` for usage or scan errors. Any scan command accepts `--report-only` to
+print findings and exit `0` after a successful scan. Errors go to stderr and
+take precedence over findings.
 
 The scanner targets Python source syntax through 3.14, independently of the
-interpreter running it. It reports a scan error for constructs it cannot
-resolve safely (such as lambdas in annotations) or source that exceeds its
-nesting budget. It is not a substitute for CPython's compiler checks.
+interpreter running it. It reports a scan error for source that exceeds its
+nesting budget. The similarity check also reports errors for constructs it
+cannot resolve safely, such as lambdas in annotations. It is not a substitute
+for CPython's compiler checks.
 
 See the [exact-duplicate release-wheel measurements](docs/benchmarks/duplicate-python-functions.md)
 for the benchmark setup and results.

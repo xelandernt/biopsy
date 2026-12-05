@@ -12,6 +12,8 @@ from typing import Never, TextIO
 
 _NON_ASCII_TO_QUESTION_MARK = bytes.maketrans(bytes(range(128, 256)), b"?" * 128)
 _DEFAULT_MIN_SIMILARITY = 90
+_DEFAULT_MAX_MODULE_LINES = 1000
+_DEFAULT_MAX_COMPLEXITY = 15
 
 
 def _visible(text: str) -> str:
@@ -74,12 +76,21 @@ def _read_source(path: Path) -> str:
             return file.read()
 
 
-def _check(target: Path, respect_gitignore: bool, min_similarity: int) -> int:
+def _check(
+    target: Path,
+    respect_gitignore: bool,
+    *,
+    min_similarity: int | None,
+    max_module_lines: int | None,
+    max_complexity: int | None,
+    report_only: bool,
+) -> int:
     from ._native import ScanSession, discover_python_files
 
-    session = ScanSession(min_similarity)
+    session = ScanSession(100 if min_similarity is None else min_similarity)
     unescaped_paths: dict[str, str] = {}
     had_error = False
+    had_findings = False
 
     def report(display_path: str, message: str, line: int | None = None) -> None:
         nonlocal had_error
@@ -131,13 +142,44 @@ def _check(target: Path, respect_gitignore: bool, min_similarity: int) -> int:
             continue
 
         try:
-            diagnostics = session.add_file(display, source)
+            diagnostics, module_lines, complexities = session.check_file(
+                display,
+                source,
+                min_similarity is not None,
+                max_module_lines is not None,
+                max_complexity is not None,
+            )
         except UnicodeError as exc:
             # Some codecs can decode lone surrogates, which Rust strings cannot carry.
             report(display, str(exc))
             continue
         for line, message in diagnostics:
             report(display, message, line)
+
+        if (
+            max_module_lines is not None
+            and module_lines is not None
+            and module_lines > max_module_lines
+        ):
+            had_findings = True
+            print(
+                _for_stream(
+                    f"{display}: module has {module_lines} lines (limit {max_module_lines})",
+                    sys.stdout,
+                )
+            )
+
+        if max_complexity is not None:
+            for line, name, score in complexities:
+                if score > max_complexity:
+                    had_findings = True
+                    print(
+                        _for_stream(
+                            f"{display}:{line}: {_visible(name)} has cognitive "
+                            f"complexity {score} (limit {max_complexity})",
+                            sys.stdout,
+                        )
+                    )
 
     def occurrence_key(item: tuple[str, int, str]) -> tuple[str, int, str]:
         display, line, name = item
@@ -179,7 +221,7 @@ def _check(target: Path, respect_gitignore: bool, min_similarity: int) -> int:
 
     if had_error:
         return 2
-    return 1 if groups or similar_count else 0
+    return int(not report_only and bool(had_findings or groups or similar_count))
 
 
 def _percentage(value: str) -> int:
@@ -192,6 +234,16 @@ def _percentage(value: str) -> int:
     return percentage
 
 
+def _nonnegative_integer(value: str) -> int:
+    try:
+        number = int(value)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError("expected a nonnegative integer") from exc
+    if number < 0:
+        raise argparse.ArgumentTypeError("expected a nonnegative integer")
+    return number
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = _ArgumentParser(prog="biopsy", description="Check Python code.")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -199,6 +251,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         ("check", "run all built-in checks"),
         ("similar", "find similar Python functions"),
         ("duplicates", "find exact structural duplicates"),
+        ("module-size", "find oversized Python modules"),
+        ("complexity", "find functions with high cognitive complexity"),
     ):
         scan = commands.add_parser(command, help=help_text, allow_abbrev=False)
         scan.add_argument(
@@ -214,9 +268,17 @@ def main(argv: Sequence[str] | None = None) -> int:
             default=True,
             help="apply .gitignore rules during directory scans (default: enabled)",
         )
+        scan.add_argument(
+            "--report-only",
+            action="store_true",
+            help="report findings without failing the command",
+        )
+        scan.set_defaults(
+            min_similarity=None, max_module_lines=None, max_complexity=None
+        )
         if command == "duplicates":
             scan.set_defaults(min_similarity=100)
-        else:
+        elif command in {"check", "similar"}:
             scan.add_argument(
                 "--min-similarity",
                 metavar="PERCENT",
@@ -224,8 +286,31 @@ def main(argv: Sequence[str] | None = None) -> int:
                 default=_DEFAULT_MIN_SIMILARITY,
                 help="minimum similarity from 1 to 100 (default: %(default)s)",
             )
+        if command in {"check", "module-size"}:
+            scan.add_argument(
+                "--max-module-lines",
+                metavar="LINES",
+                type=_nonnegative_integer,
+                default=_DEFAULT_MAX_MODULE_LINES,
+                help="maximum counted lines per module (default: %(default)s)",
+            )
+        if command in {"check", "complexity"}:
+            scan.add_argument(
+                "--max-complexity",
+                metavar="SCORE",
+                type=_nonnegative_integer,
+                default=_DEFAULT_MAX_COMPLEXITY,
+                help="maximum cognitive complexity per function (default: %(default)s)",
+            )
     args = parser.parse_args(argv)
-    return _check(args.path, args.respect_gitignore, args.min_similarity)
+    return _check(
+        args.path,
+        args.respect_gitignore,
+        min_similarity=args.min_similarity,
+        max_module_lines=args.max_module_lines,
+        max_complexity=args.max_complexity,
+        report_only=args.report_only,
+    )
 
 
 if __name__ == "__main__":

@@ -13,13 +13,36 @@ use ruff_python_parser::{Mode, ParseOptions, parse_unchecked};
 use ruff_text_size::Ranged;
 
 use crate::{
-    key,
+    complexity, key, module_size,
     scope::ScopeIndex,
     similarity::{self, TokenInterner},
 };
 
 pub(super) type Diagnostic = (usize, String);
 pub(super) type Occurrence = (Arc<str>, usize, String);
+
+pub(super) struct ScanChecks {
+    pub(super) similarity: bool,
+    pub(super) module_size: bool,
+    pub(super) complexity: bool,
+}
+
+#[derive(Default)]
+pub(super) struct FileResult {
+    pub(super) diagnostics: Vec<Diagnostic>,
+    pub(super) module_lines: Option<usize>,
+    pub(super) complexities: Vec<(usize, String, usize)>,
+}
+
+impl FileResult {
+    fn with_diagnostics(diagnostics: Vec<Diagnostic>) -> Self {
+        Self {
+            diagnostics,
+            ..Self::default()
+        }
+    }
+}
+
 struct Candidate {
     occurrences: Vec<Occurrence>,
     tokens: Option<Arc<[usize]>>,
@@ -47,6 +70,24 @@ impl Scanner {
 
 impl<S: BuildHasher> Scanner<S> {
     pub(super) fn add_file(&mut self, path: &str, source: &str) -> Vec<Diagnostic> {
+        self.check_file(
+            path,
+            source,
+            ScanChecks {
+                similarity: true,
+                module_size: false,
+                complexity: false,
+            },
+        )
+        .diagnostics
+    }
+
+    pub(super) fn check_file(
+        &mut self,
+        path: &str,
+        source: &str,
+        checks: ScanChecks,
+    ) -> FileResult {
         if let Some(offset) = source.find('\0') {
             let prefix = &source.as_bytes()[..offset];
             // Count CRLF once and treat a bare CR as a physical line break too.
@@ -57,10 +98,10 @@ impl<S: BuildHasher> Scanner<S> {
                     byte == b'\n' || (byte == b'\r' && prefix.get(i + 1) != Some(&b'\n'))
                 })
                 .count();
-            return vec![(line, "source contains a NUL byte".into())];
+            return FileResult::with_diagnostics(vec![(line, "source contains a NUL byte".into())]);
         }
         if u32::try_from(source.len()).is_err() {
-            return vec![(1, "source is too large to parse".into())];
+            return FileResult::with_diagnostics(vec![(1, "source is too large to parse".into())]);
         }
         let source = if source.contains('\r') {
             Cow::Owned(source.replace("\r\n", "\n").replace('\r', "\n"))
@@ -70,7 +111,10 @@ impl<S: BuildHasher> Scanner<S> {
         if exceeds_nesting_budget(&source) {
             // Ruff 0.0.10's public lexer exposes kinds but not ranges. Newline
             // tokens alone miss line breaks inside strings and explicit joins.
-            return vec![(1, "source exceeds the scanner's nesting budget".into())];
+            return FileResult::with_diagnostics(vec![(
+                1,
+                "source exceeds the scanner's nesting budget".into(),
+            )]);
         }
         let newlines: Vec<_> = source
             .match_indices('\n')
@@ -95,17 +139,41 @@ impl<S: BuildHasher> Scanner<S> {
         if !diagnostics.is_empty() {
             diagnostics.sort_unstable();
             diagnostics.dedup();
-            return diagnostics;
+            return FileResult::with_diagnostics(diagnostics);
         }
         let Some(parsed) = parsed.try_into_module() else {
-            return vec![(1, "expected a Python module".into())];
+            return FileResult::with_diagnostics(vec![(1, "expected a Python module".into())]);
         };
-        let scope = ScopeIndex::new(&parsed.syntax().body);
-        let path: Arc<str> = Arc::from(path);
+        let body = &parsed.syntax().body;
+        let module_lines = checks
+            .module_size
+            .then(|| module_size::count(&source, body, parsed.tokens()));
+        if !checks.similarity && !checks.complexity {
+            return FileResult {
+                diagnostics,
+                module_lines,
+                ..FileResult::default()
+            };
+        }
+        let similarity = checks
+            .similarity
+            .then(|| (ScopeIndex::new(body), Arc::<str>::from(path)));
+        let mut complexities = Vec::new();
         let mut collector = Collector {
             source: &source,
             parents: Vec::new(),
-            function: |definition: &ast::StmtFunctionDef, qualified| {
+            function: |definition: &ast::StmtFunctionDef, qualified: String| {
+                let definition_line = line(def_offset(definition, parsed.tokens()));
+                if checks.complexity {
+                    complexities.push((
+                        definition_line,
+                        qualified.clone(),
+                        complexity::score(&definition.body),
+                    ));
+                }
+                let Some((scope, path)) = &similarity else {
+                    return;
+                };
                 let mut normalized = definition.clone();
                 match scope.normalize(&mut normalized) {
                     Ok(()) => {
@@ -118,20 +186,20 @@ impl<S: BuildHasher> Scanner<S> {
                                 tokens: self.interner.is_some().then(|| tokens.into()),
                             })
                             .occurrences
-                            .push((
-                                Arc::clone(&path),
-                                line(def_offset(definition, parsed.tokens())),
-                                qualified,
-                            ));
+                            .push((Arc::clone(path), definition_line, qualified));
                     }
                     Err(error) => diagnostics.push((line(error.offset), error.message)),
                 }
             },
         };
-        collector.visit_body(&parsed.syntax().body);
+        collector.visit_body(body);
         diagnostics.sort_unstable();
         diagnostics.dedup();
-        diagnostics
+        FileResult {
+            diagnostics,
+            module_lines,
+            complexities,
+        }
     }
 
     pub(super) fn groups(&self) -> Vec<Vec<Occurrence>> {
