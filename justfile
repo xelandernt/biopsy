@@ -15,7 +15,8 @@ lint: lint-fix check
 [private]
 lint-fix:
     uv run --locked ruff check --fix-only .
-    uv run --locked cargo clippy --locked --fix --allow-dirty --allow-staged --all-targets
+    # See MAINTENANCE.md for the SHA-256 workaround.
+    uv run --locked cargo clippy --locked --fix --allow-dirty --allow-staged --all-targets {{ if `git rev-parse --show-object-format 2>/dev/null || true` == "sha256" { "--allow-no-vcs" } else { "" } }}
     uv run --locked ruff format .
     cargo fmt --all
 
