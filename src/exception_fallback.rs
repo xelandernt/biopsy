@@ -189,8 +189,12 @@ fn has_control_exit(body: &[Stmt]) -> bool {
         fn visit_stmt(&mut self, statement: &'ast Stmt) {
             if is_control_exit(statement) {
                 self.0 = true;
-            } else if !self.0 && !matches!(statement, Stmt::FunctionDef(_) | Stmt::ClassDef(_)) {
-                visitor::walk_stmt(self, statement);
+            } else if !self.0 {
+                match statement {
+                    Stmt::FunctionDef(_) | Stmt::ClassDef(_) => (),
+                    Stmt::If(node) => visit_branches(node, |body| self.visit_body(body)),
+                    _ => visitor::walk_stmt(self, statement),
+                }
             }
         }
     }

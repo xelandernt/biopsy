@@ -58,6 +58,13 @@ def items():
         ),
         (
             (
+                "try:\n    return []\nexcept OSError:\n    return []\n"
+                "finally:\n    if False:\n        return ()"
+            ),
+            True,
+        ),
+        (
+            (
                 "try:\n    if False:\n        return []\n    return data()\n"
                 "except OSError:\n    return []"
             ),
