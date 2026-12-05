@@ -97,10 +97,13 @@ def _check(
     report_only: bool,
     protocol_mode: str | None,
     protocol_stdlib: str,
+    review: str | None,
 ) -> int:
     from ._native import ScanSession, discover_python_files
 
-    session = ScanSession(100 if min_similarity is None else min_similarity)
+    session = ScanSession(
+        100 if min_similarity is None else min_similarity, review=review
+    )
     unescaped_paths: dict[str, str] = {}
     had_error = False
     had_findings = False
@@ -220,6 +223,19 @@ def _check(
                 message += f" (used at {usage_path}:{usage_line})"
             print(_for_stream(message, sys.stdout))
 
+    if review is not None:
+        for (path, line), message, (
+            related_path,
+            related_line,
+        ) in session.review_findings():
+            print(
+                _for_stream(
+                    f"{path}:{line}: {_visible(message)} (see {related_path}:{related_line})",
+                    sys.stdout,
+                )
+            )
+        return 2 if had_error else 0
+
     def occurrence_key(item: tuple[str, int, str]) -> tuple[str, int, str]:
         display, line, name = item
         return unescaped_paths.get(display, display), line, name
@@ -293,6 +309,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         ("module-size", "find oversized Python modules"),
         ("complexity", "find functions with high cognitive complexity"),
         ("protocols", "find implicit protocol implementations"),
+        (
+            "exception-fallback",
+            "find shared empty returns on exception and normal paths",
+        ),
     ):
         scan = commands.add_parser(command, help=help_text, allow_abbrev=False)
         scan.add_argument(
@@ -369,6 +389,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         report_only=args.report_only,
         protocol_mode=args.protocol_mode,
         protocol_stdlib=args.protocol_stdlib,
+        review=args.command if args.command == "exception-fallback" else None,
     )
 
 

@@ -14,6 +14,7 @@ uv run biopsy duplicates src/biopsy/_cli.py
 uv run biopsy module-size src/ --max-module-lines 800
 uv run biopsy complexity src/ --max-complexity 12
 uv run biopsy protocols src/
+uv run biopsy exception-fallback src/
 uv run biopsy check src/ --report-only
 uv run --project /path/to/biopsy biopsy check /path/to/another/project
 ```
@@ -23,6 +24,13 @@ If Biopsy is installed on your `PATH`, you can run `biopsy check src/` directly.
 `check` runs similarity, module size, cognitive complexity, and protocol checks. Use
 `--min-similarity`, `--max-module-lines`, and `--max-complexity` to override
 their limits.
+
+## Review exception fallbacks
+
+`exception-fallback` reports a handler that explicitly returns the same empty
+literal as a normal path through its `try` statement. It prints both return
+locations. Use this advisory command separately from `check`. Findings exit
+0 and scan errors exit 2. See the [matching rules](docs/intent/exception-fallback.md).
 
 ## Find similar and duplicate functions
 

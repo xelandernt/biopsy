@@ -13,12 +13,19 @@ use ruff_python_parser::{Mode, ParseOptions, parse_unchecked};
 use ruff_text_size::Ranged;
 
 use crate::{
-    complexity, key, module_size, protocols,
+    complexity, exception_fallback, key, module_size, protocols,
     scope::ScopeIndex,
     similarity::{self, TokenInterner},
 };
 
 pub(super) type Diagnostic = (usize, String);
+pub(super) type ReviewFinding = ((String, usize), String, (String, usize));
+
+#[derive(Clone, Copy)]
+pub(super) enum ReviewCheck {
+    ExceptionFallback,
+}
+
 pub(super) type Occurrence = (Arc<str>, usize, String);
 
 pub(super) struct ScanChecks {
@@ -52,6 +59,8 @@ pub(super) struct Scanner<S = RandomState> {
     by_key: HashMap<Box<[u8]>, Candidate, S>,
     interner: Option<TokenInterner>,
     protocol_modules: Vec<protocols::Module>,
+    review: Option<ReviewCheck>,
+    review_findings: Vec<ReviewFinding>,
 }
 
 impl Default for Scanner {
@@ -66,6 +75,8 @@ impl Scanner {
             by_key: HashMap::new(),
             interner: compare_similar.then(TokenInterner::default),
             protocol_modules: Vec::new(),
+            review: None,
+            review_findings: Vec::new(),
         }
     }
 }
@@ -83,6 +94,11 @@ impl<S: BuildHasher> Scanner<S> {
             None,
         )
         .diagnostics
+    }
+
+    pub(super) fn with_review(mut self, review: Option<ReviewCheck>) -> Self {
+        self.review = review;
+        self
     }
 
     pub(super) fn check_file(
@@ -192,6 +208,19 @@ impl<S: BuildHasher> Scanner<S> {
             };
             collector.visit_body(body);
         }
+        if matches!(self.review, Some(ReviewCheck::ExceptionFallback)) {
+            self.review_findings.extend(
+                exception_fallback::findings(body, &source).into_iter().map(
+                    |(primary, message, related)| {
+                        (
+                            (path.to_owned(), line(primary)),
+                            message,
+                            (path.to_owned(), line(related)),
+                        )
+                    },
+                ),
+            );
+        }
         if let Some((name, is_package)) = protocol_module {
             self.protocol_modules.push(protocols::Module {
                 path: path.to_owned(),
@@ -208,6 +237,13 @@ impl<S: BuildHasher> Scanner<S> {
             module_lines,
             complexities,
         }
+    }
+
+    pub(super) fn review_findings(&self) -> Vec<ReviewFinding> {
+        let mut findings = self.review_findings.clone();
+        findings.sort_unstable();
+        findings.dedup();
+        findings
     }
 
     pub(super) fn protocol_findings(

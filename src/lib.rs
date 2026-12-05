@@ -2,6 +2,7 @@ use pyo3::prelude::*;
 
 mod complexity;
 mod discovery;
+mod exception_fallback;
 mod key;
 mod module_size;
 mod protocols;
@@ -15,7 +16,7 @@ mod _native {
     use std::path::PathBuf;
 
     use super::*;
-    use crate::scan::{Diagnostic, ScanChecks, Scanner};
+    use crate::scan::{Diagnostic, ReviewCheck, ReviewFinding, ScanChecks, Scanner};
     use crate::{protocols, similarity};
 
     type Location = (String, usize, String);
@@ -40,15 +41,24 @@ mod _native {
     #[pymethods]
     impl ScanSession {
         #[new]
-        #[pyo3(signature = (min_similarity=100))]
-        fn new(min_similarity: u8) -> PyResult<Self> {
+        #[pyo3(signature = (min_similarity=100, *, review=None))]
+        fn new(min_similarity: u8, review: Option<&str>) -> PyResult<Self> {
             if !(1..=100).contains(&min_similarity) {
                 return Err(pyo3::exceptions::PyValueError::new_err(
                     "min_similarity must be between 1 and 100",
                 ));
             }
+            let review = match review {
+                None => None,
+                Some("exception-fallback") => Some(ReviewCheck::ExceptionFallback),
+                Some(_) => {
+                    return Err(pyo3::exceptions::PyValueError::new_err(
+                        "unknown review check",
+                    ));
+                }
+            };
             Ok(Self {
-                scanner: Scanner::new(min_similarity < 100),
+                scanner: Scanner::new(min_similarity < 100).with_review(review),
                 min_similarity,
             })
         }
@@ -97,6 +107,10 @@ mod _native {
                 }
             };
             Ok(py.detach(|| self.scanner.protocol_findings(structural, stdlib)))
+        }
+
+        fn review_findings(&self, py: Python<'_>) -> Vec<ReviewFinding> {
+            py.detach(|| self.scanner.review_findings())
         }
 
         fn groups(&self) -> Vec<Vec<Location>> {
