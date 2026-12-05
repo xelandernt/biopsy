@@ -132,6 +132,7 @@ struct Class<'a> {
 
 struct Function<'a> {
     scope: ScopeId,
+    body_scope: ScopeId,
     node: &'a ast::StmtFunctionDef,
 }
 
@@ -198,6 +199,13 @@ impl<'a> Index<'a> {
         self.files[self.scopes[scope].file]
     }
 
+    pub(super) fn plain_function(&self, id: usize) -> Option<(ScopeId, &'a ast::StmtFunctionDef)> {
+        let function = &self.functions[id];
+        (!matches!(self.scopes[function.scope].kind, ScopeKind::Class)
+            && function.node.decorator_list.is_empty())
+        .then_some((function.body_scope, function.node))
+    }
+
     fn add_scope(
         &mut self,
         file: usize,
@@ -240,7 +248,11 @@ impl<'a> Index<'a> {
                 }
                 Stmt::FunctionDef(node) => {
                     let function = self.functions.len();
-                    self.functions.push(Function { scope: id, node });
+                    self.functions.push(Function {
+                        scope: id,
+                        body_scope: self.scopes.len(),
+                        node,
+                    });
                     // A method's body closes over the environment outside the class.
                     let mut parent = id;
                     while matches!(self.scopes[parent].kind, ScopeKind::Class)
@@ -719,6 +731,24 @@ impl<'a> Visitor<'a> for IndirectStores<'a> {
             }
             _ => visitor::walk_stmt(self, stmt),
         }
+    }
+
+    fn visit_except_handler(&mut self, handler: &'a ast::ExceptHandler) {
+        let ast::ExceptHandler::ExceptHandler(node) = handler;
+        self.names
+            .extend(node.name.as_ref().map(ast::Identifier::as_str));
+        visitor::walk_except_handler(self, handler);
+    }
+
+    fn visit_pattern(&mut self, pattern: &'a ast::Pattern) {
+        let name = match pattern {
+            ast::Pattern::MatchAs(node) => node.name.as_ref(),
+            ast::Pattern::MatchStar(node) => node.name.as_ref(),
+            ast::Pattern::MatchMapping(node) => node.rest.as_ref(),
+            _ => None,
+        };
+        self.names.extend(name.map(ast::Identifier::as_str));
+        visitor::walk_pattern(self, pattern);
     }
 
     fn visit_expr(&mut self, expr: &'a Expr) {

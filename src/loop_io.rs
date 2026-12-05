@@ -4,6 +4,7 @@ mod apis;
 
 use std::collections::HashMap;
 
+use ruff_python_ast::helpers::ReturnStatementVisitor;
 use ruff_python_ast::visitor::{self, Visitor};
 use ruff_python_ast::{self as ast, Expr, Stmt};
 
@@ -20,6 +21,7 @@ pub(super) fn findings(modules: &[Module]) -> Vec<ReviewFinding> {
             index: &index,
             scope,
             values: Values::default(),
+            helper_call: None,
             findings: &mut findings,
         };
         scan.visit_body(body);
@@ -39,10 +41,17 @@ struct Origin<'a> {
     line: usize,
 }
 
+struct HelperCall<'a> {
+    scope: ScopeId,
+    line: usize,
+    name: &'a str,
+}
+
 struct Scan<'index, 'ast> {
     index: &'index Index<'ast>,
     scope: ScopeId,
     values: Values<'ast>,
+    helper_call: Option<HelperCall<'ast>>,
     findings: &'index mut Vec<ReviewFinding>,
 }
 
@@ -75,8 +84,12 @@ impl<'ast> Scan<'_, 'ast> {
         apis::api(&path, true)
     }
 
-    fn api_call(&self, callable: &Expr) -> Option<(&'static Api, String)> {
-        if let Some(Symbol::External(path)) = self.index.resolve(self.scope, callable)
+    fn api_call(
+        &self,
+        callable: &Expr,
+        symbol: Option<&Symbol<'_>>,
+    ) -> Option<(&'static Api, String)> {
+        if let Some(Symbol::External(path)) = symbol
             && let Some((module, method)) = path.rsplit_once('.')
             && let Some(api) = apis::api(module, false)
         {
@@ -92,37 +105,150 @@ impl<'ast> Scan<'_, 'ast> {
         if self.values.loop_values.is_empty() {
             return;
         }
-        if let Some((api, method)) = self.api_call(&call.func)
-            && (!api.requires_await || awaited)
-            && let Some(arguments) = api.arguments(&method)
-            && let Some(source) = arguments
-                .iter()
-                .filter_map(|argument| argument.value(&call.arguments))
-                .find_map(|value| loop_value(value, &self.values.loop_values))
+        let symbol = match &*call.func {
+            Expr::Name(_) | Expr::Attribute(_) => self.index.resolve(self.scope, &call.func),
+            _ => None,
+        };
+        if let Some((api, method)) = self.api_call(&call.func, symbol.as_ref()) {
+            if (!api.requires_await || awaited)
+                && let Some(arguments) = api.arguments(&method)
+                && let Some(source) = arguments
+                    .iter()
+                    .filter_map(|argument| argument.value(&call.arguments))
+                    .find_map(|value| loop_value(value, &self.values.loop_values))
+            {
+                self.report(call, source, api, &method);
+            }
+        } else if self.helper_call.is_none()
+            && let Some(Symbol::Function(id)) = symbol
         {
-            let module = self.index.module(self.scope);
-            let line = module.line(call);
-            self.findings.push((
-                (module.path.clone(), line),
-                format!(
-                    "loop value {} reaches {}.{method}(), which can perform I/O per iteration",
-                    source.name, api.paths[0],
-                ),
-                (module.path.clone(), source.line),
-            ));
+            self.follow_helper(call, id, awaited);
         }
     }
 
-    fn suite(&mut self, body: &'ast [Stmt]) {
+    fn report(&mut self, call: &ast::ExprCall, source: Origin<'_>, api: &Api, method: &str) {
+        let module = self.index.module(self.scope);
+        let io_site = (module.path.clone(), module.line(call));
+        let (primary, related, via) = if let Some(helper) = &self.helper_call {
+            (
+                (self.index.module(helper.scope).path.clone(), helper.line),
+                io_site,
+                format!(" through {}()", helper.name),
+            )
+        } else {
+            (io_site, (module.path.clone(), source.line), String::new())
+        };
+        self.findings.push((
+            primary,
+            format!(
+                "loop value {} reaches {}.{method}(){via}, which can perform I/O per iteration",
+                source.name, api.paths[0],
+            ),
+            related,
+        ));
+    }
+
+    fn follow_helper(&mut self, call: &'ast ast::ExprCall, id: usize, awaited: bool) {
+        let Some((scope, function)) = self.index.plain_function(id) else {
+            return;
+        };
+        if function.is_async && !awaited {
+            return;
+        }
+        let mut values = Values::default();
+        let parameters = &function.parameters;
+        for (position, parameter) in parameters.posonlyargs.iter().enumerate() {
+            self.bind_argument(
+                &mut values,
+                &parameter.parameter,
+                call.arguments.find_positional(position),
+            );
+        }
+        for (position, parameter) in parameters.args.iter().enumerate() {
+            self.bind_argument(
+                &mut values,
+                &parameter.parameter,
+                call.arguments.find_argument_value(
+                    parameter.parameter.name.as_str(),
+                    parameters.posonlyargs.len() + position,
+                ),
+            );
+        }
+        for parameter in &parameters.kwonlyargs {
+            self.bind_argument(
+                &mut values,
+                &parameter.parameter,
+                call.arguments
+                    .find_keyword(parameter.parameter.name.as_str())
+                    .map(|keyword| &keyword.value),
+            );
+        }
+        if values.loop_values.is_empty() {
+            return;
+        }
+        let mut returns = ReturnStatementVisitor::default();
+        returns.visit_body(&function.body);
+        if returns.is_generator {
+            return;
+        }
+        let mut helper = Scan {
+            index: self.index,
+            scope,
+            values,
+            helper_call: Some(HelperCall {
+                scope: self.scope,
+                line: self.index.module(self.scope).line(call),
+                name: function.name.as_str(),
+            }),
+            findings: self.findings,
+        };
+        helper.suite(&function.body);
+    }
+
+    fn bind_argument(
+        &self,
+        values: &mut Values<'ast>,
+        parameter: &'ast ast::Parameter,
+        argument: Option<&Expr>,
+    ) {
+        if let Some(argument) = argument {
+            let name = parameter.name.as_str();
+            if let Some(origin) = loop_value(argument, &self.values.loop_values) {
+                values.loop_values.insert(name, origin);
+            }
+            if let Some(api) = self.receiver(argument) {
+                values.receivers.insert(name, api);
+            }
+        }
+    }
+
+    fn conditional_branch(&mut self, test: Option<&'ast Expr>, body: &'ast [Stmt]) -> bool {
+        if let Some(test) = test {
+            self.visit_expr(test);
+        }
+        if !matches!(test, Some(Expr::BooleanLiteral(value)) if !value.value) {
+            self.visit_body(body);
+        }
+        !matches!(
+            test,
+            None | Some(Expr::BooleanLiteral(ast::ExprBooleanLiteral {
+                value: true,
+                ..
+            }))
+        )
+    }
+
+    fn suite(&mut self, body: &'ast [Stmt]) -> bool {
         for statement in body {
             self.visit_stmt(statement);
             if matches!(
                 statement,
                 Stmt::Return(_) | Stmt::Raise(_) | Stmt::Break(_) | Stmt::Continue(_)
             ) {
-                break;
+                return false;
             }
         }
+        true
     }
 
     fn invalidate(&mut self, stores: IndirectStores<'ast>) {
@@ -135,6 +261,15 @@ impl<'ast> Scan<'_, 'ast> {
     fn assign(&mut self, target: &'ast Expr, value: &'ast Expr) {
         let origin = loop_value(value, &self.values.loop_values);
         let receiver = self.receiver(value);
+        self.bind_target(target, origin, receiver);
+    }
+
+    fn bind_target(
+        &mut self,
+        target: &'ast Expr,
+        origin: Option<Origin<'ast>>,
+        receiver: Option<&'static Api>,
+    ) {
         let mut stores = IndirectStores::default();
         stores.visit_expr(target);
         self.invalidate(stores);
@@ -165,22 +300,58 @@ impl<'ast> Visitor<'ast> for Scan<'_, 'ast> {
                 let original = self.values.clone();
                 let mut targets = IndirectStores::default();
                 targets.visit_expr(&node.target);
+                let line = self.index.module(self.scope).line(node);
+                let iterable_origin = loop_value(&node.iter, &original.loop_values);
                 for name in targets.names {
-                    let line = self.index.module(self.scope).line(node);
-                    self.values.loop_values.insert(name, Origin { name, line });
+                    self.values.loop_values.remove(name);
                     self.values.receivers.remove(name);
+                    let origin = if self.helper_call.is_some() {
+                        iterable_origin
+                    } else {
+                        Some(Origin { name, line })
+                    };
+                    if let Some(origin) = origin {
+                        self.values.loop_values.insert(name, origin);
+                    }
                 }
                 self.suite(&node.body);
                 self.values = original;
                 self.invalidate_statement(statement);
                 self.visit_body(&node.orelse);
             }
+            Stmt::If(node) => {
+                if self.conditional_branch(Some(&node.test), &node.body) {
+                    for clause in &node.elif_else_clauses {
+                        if !self.conditional_branch(clause.test.as_ref(), &clause.body) {
+                            break;
+                        }
+                    }
+                }
+                self.invalidate_statement(statement);
+            }
+            Stmt::Try(node) => {
+                let original = self.values.clone();
+                if self.suite(&node.body) {
+                    self.visit_body(&node.orelse);
+                }
+                self.values = original;
+                // The exact statement that raised is unknown. A name written
+                // in the try may already have changed when the handler runs.
+                let mut stores = IndirectStores::default();
+                stores.visit_body(&node.body);
+                self.invalidate(stores);
+                for handler in &node.handlers {
+                    self.visit_except_handler(handler);
+                }
+                self.invalidate_statement(statement);
+                self.visit_body(&node.finalbody);
+            }
             Stmt::With(node) => {
                 let original = self.values.clone();
                 for item in &node.items {
                     self.visit_expr(&item.context_expr);
                     if let Some(target) = &item.optional_vars {
-                        self.assign(target, &item.context_expr);
+                        self.bind_target(target, None, self.receiver(&item.context_expr));
                     }
                 }
                 self.suite(&node.body);
@@ -212,6 +383,26 @@ impl<'ast> Visitor<'ast> for Scan<'_, 'ast> {
                 self.invalidate_statement(statement);
             }
         }
+    }
+
+    fn visit_except_handler(&mut self, handler: &'ast ast::ExceptHandler) {
+        let ast::ExceptHandler::ExceptHandler(node) = handler;
+        let original = self.values.clone();
+        if let Some(name) = &node.name {
+            self.values.loop_values.remove(name.as_str());
+            self.values.receivers.remove(name.as_str());
+        }
+        visitor::walk_except_handler(self, handler);
+        self.values = original;
+    }
+
+    fn visit_match_case(&mut self, case: &'ast ast::MatchCase) {
+        let original = self.values.clone();
+        let mut stores = IndirectStores::default();
+        stores.visit_pattern(&case.pattern);
+        self.invalidate(stores);
+        visitor::walk_match_case(self, case);
+        self.values = original;
     }
 
     fn visit_expr(&mut self, expr: &'ast Expr) {
@@ -246,6 +437,9 @@ impl<'ast> Scan<'_, 'ast> {
 }
 
 fn loop_value<'a>(expr: &Expr, values: &HashMap<&str, Origin<'a>>) -> Option<Origin<'a>> {
+    if values.is_empty() {
+        return None;
+    }
     struct Trace<'a, 'values> {
         values: &'values HashMap<&'values str, Origin<'a>>,
         found: Option<Origin<'a>>,

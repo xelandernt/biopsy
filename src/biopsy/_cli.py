@@ -304,7 +304,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser = _ArgumentParser(prog="biopsy", description="Check Python code.")
     commands = parser.add_subparsers(dest="command", required=True)
     for command, help_text in (
-        ("check", "run all built-in checks"),
+        ("check", "run the default checks"),
         ("similar", "find similar Python functions"),
         ("duplicates", "find exact structural duplicates"),
         ("module-size", "find oversized Python modules"),

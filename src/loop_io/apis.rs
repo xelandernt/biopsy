@@ -224,6 +224,50 @@ mod tests {
     use super::APIS;
 
     #[test]
+    fn each_registered_call_requires_a_loop_value_in_a_traced_argument() {
+        use crate::scan::{ReviewCheck, ScanChecks, Scanner};
+
+        for api in APIS {
+            for path in api.paths {
+                let (import, setup) = if api.receiver {
+                    let (module, class) = path.rsplit_once('.').unwrap();
+                    (
+                        format!("from {module} import {class}"),
+                        format!("    target = {class}()\n"),
+                    )
+                } else {
+                    (format!("import {path} as target"), String::new())
+                };
+                let await_prefix = if api.requires_await { "await " } else { "" };
+                for group in api.methods {
+                    let argument = group.arguments[0].name;
+                    for method in group.names {
+                        let prefix = if *method == "request" { "'GET', " } else { "" };
+                        let source = format!(
+                            "{import}\nasync def demo(items):\n{setup}    for item in items:\n        \
+                             {await_prefix}target.{method}({prefix}{argument}=item)\n        \
+                             {await_prefix}target.{method}({prefix}{argument}=fixed)\n",
+                        );
+                        let mut scanner = Scanner::default().with_review(Some(ReviewCheck::LoopIo));
+                        let result = scanner.check_file(
+                            "example.py",
+                            &source,
+                            ScanChecks {
+                                similarity: false,
+                                module_size: false,
+                                complexity: false,
+                            },
+                            Some(("example", false)),
+                        );
+                        assert!(result.diagnostics.is_empty(), "{source}");
+                        assert_eq!(scanner.review_findings().len(), 1, "{source}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
     fn documented_signatures_match_the_registry() {
         let source = include_str!("../../docs/loop-io.md");
         let (_, documented) = source.split_once("<!-- registry:start -->\n").unwrap();
