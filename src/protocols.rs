@@ -24,7 +24,7 @@ pub(super) struct Module {
 }
 
 impl Module {
-    fn line(&self, node: &impl Ranged) -> usize {
+    pub(super) fn line(&self, node: &impl Ranged) -> usize {
         self.newlines
             .partition_point(|&newline| newline < node.start().to_usize())
             + 1
@@ -85,7 +85,7 @@ pub(super) fn findings(modules: &[Module], structural: bool, stdlib: Stdlib) -> 
     index.findings(structural, stdlib)
 }
 
-type ScopeId = usize;
+pub(super) type ScopeId = usize;
 type ClassId = usize;
 
 #[derive(Clone)]
@@ -132,10 +132,11 @@ struct Class<'a> {
 
 struct Function<'a> {
     scope: ScopeId,
+    body_scope: ScopeId,
     node: &'a ast::StmtFunctionDef,
 }
 
-struct Index<'a> {
+pub(super) struct Index<'a> {
     files: Vec<&'a Module>,
     modules: HashMap<&'a str, Option<ScopeId>>,
     scopes: Vec<Scope<'a>>,
@@ -143,7 +144,7 @@ struct Index<'a> {
     functions: Vec<Function<'a>>,
 }
 
-enum Symbol<'a> {
+pub(super) enum Symbol<'a> {
     Class(ClassId),
     Function(usize),
     Parameter(ScopeId, &'a Expr),
@@ -157,7 +158,7 @@ enum Symbol<'a> {
 const RESOLUTION_LIMIT: usize = 64;
 
 impl<'a> Index<'a> {
-    fn new(files: Vec<&'a Module>) -> Self {
+    pub(super) fn new(files: Vec<&'a Module>) -> Self {
         let mut index = Self {
             files,
             modules: HashMap::new(),
@@ -185,6 +186,24 @@ impl<'a> Index<'a> {
             }
         }
         index
+    }
+
+    pub(super) fn suites(&self) -> impl Iterator<Item = (ScopeId, &'a [Stmt])> + '_ {
+        self.scopes
+            .iter()
+            .enumerate()
+            .map(|(id, scope)| (id, scope.body))
+    }
+
+    pub(super) fn module(&self, scope: ScopeId) -> &'a Module {
+        self.files[self.scopes[scope].file]
+    }
+
+    pub(super) fn plain_function(&self, id: usize) -> Option<(ScopeId, &'a ast::StmtFunctionDef)> {
+        let function = &self.functions[id];
+        (!matches!(self.scopes[function.scope].kind, ScopeKind::Class)
+            && function.node.decorator_list.is_empty())
+        .then_some((function.body_scope, function.node))
     }
 
     fn add_scope(
@@ -229,7 +248,11 @@ impl<'a> Index<'a> {
                 }
                 Stmt::FunctionDef(node) => {
                     let function = self.functions.len();
-                    self.functions.push(Function { scope: id, node });
+                    self.functions.push(Function {
+                        scope: id,
+                        body_scope: self.scopes.len(),
+                        node,
+                    });
                     // A method's body closes over the environment outside the class.
                     let mut parent = id;
                     while matches!(self.scopes[parent].kind, ScopeKind::Class)
@@ -359,7 +382,7 @@ impl<'a> Index<'a> {
         }
     }
 
-    fn resolve(&self, scope: ScopeId, expr: &Expr) -> Option<Symbol<'a>> {
+    pub(super) fn resolve(&self, scope: ScopeId, expr: &Expr) -> Option<Symbol<'a>> {
         let path = expression_path(expr)?;
         self.local_path(scope, &path, RESOLUTION_LIMIT)
     }
@@ -671,8 +694,8 @@ fn expression_path(expr: &Expr) -> Option<String> {
 }
 
 #[derive(Default)]
-struct IndirectStores<'a> {
-    names: HashSet<&'a str>,
+pub(super) struct IndirectStores<'a> {
+    pub(super) names: HashSet<&'a str>,
 }
 
 impl<'a> Visitor<'a> for IndirectStores<'a> {
@@ -708,6 +731,24 @@ impl<'a> Visitor<'a> for IndirectStores<'a> {
             }
             _ => visitor::walk_stmt(self, stmt),
         }
+    }
+
+    fn visit_except_handler(&mut self, handler: &'a ast::ExceptHandler) {
+        let ast::ExceptHandler::ExceptHandler(node) = handler;
+        self.names
+            .extend(node.name.as_ref().map(ast::Identifier::as_str));
+        visitor::walk_except_handler(self, handler);
+    }
+
+    fn visit_pattern(&mut self, pattern: &'a ast::Pattern) {
+        let name = match pattern {
+            ast::Pattern::MatchAs(node) => node.name.as_ref(),
+            ast::Pattern::MatchStar(node) => node.name.as_ref(),
+            ast::Pattern::MatchMapping(node) => node.rest.as_ref(),
+            _ => None,
+        };
+        self.names.extend(name.map(ast::Identifier::as_str));
+        visitor::walk_pattern(self, pattern);
     }
 
     fn visit_expr(&mut self, expr: &'a Expr) {

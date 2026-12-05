@@ -14,6 +14,8 @@ uv run biopsy duplicates src/biopsy/_cli.py
 uv run biopsy module-size src/ --max-module-lines 800
 uv run biopsy complexity src/ --max-complexity 12
 uv run biopsy protocols src/
+uv run biopsy exceptions src/
+uv run biopsy loops src/
 uv run biopsy check src/ --report-only
 uv run --project /path/to/biopsy biopsy check /path/to/another/project
 ```
@@ -23,6 +25,19 @@ If Biopsy is installed on your `PATH`, you can run `biopsy check src/` directly.
 `check` runs similarity, module size, cognitive complexity, and protocol checks. Use
 `--min-similarity`, `--max-module-lines`, and `--max-complexity` to override
 their limits.
+
+## Review exception fallbacks
+
+`exceptions` reports a handler that explicitly returns the same empty
+literal as a normal path through its `try` statement. It prints both return
+locations. Use this advisory command separately from `check`. Findings exit
+0 and scan errors exit 2. See the [matching rules](docs/intent/exception-fallback.md).
+
+## Review I/O inside loops
+
+`loops` traces loop variables into supported HTTP requests and SQL execution
+calls. Use it as a separate advisory command. See the [supported APIs and
+examples](docs/loop-io.md).
 
 ## Find similar and duplicate functions
 
@@ -119,10 +134,11 @@ during traversal even with `--no-respect-gitignore`. It does not read `.ignore`,
 Git's global excludes, or `.git/info/exclude`. If an ignore pattern cannot be
 matched safely, Biopsy reports a scan error rather than silently skipping files.
 
-Exit status is `0` for a clean scan (including no Python files), `1` for findings,
-and `2` for usage or scan errors. Any scan command accepts `--report-only` to
-print findings and exit `0` after a successful scan. Errors go to stderr and
-take precedence over findings.
+Exit status is `0` for a clean scan (including no Python files) and `2` for
+usage or scan errors. Findings from `exceptions` and `loops` exit
+`0`. Other findings exit `1` by default. Any scan command accepts
+`--report-only` to print findings and exit `0` after a successful scan. Errors
+go to stderr and take precedence over findings.
 
 The scanner targets Python source syntax through 3.14, independently of the
 interpreter running it. It reports a scan error for source that exceeds its
