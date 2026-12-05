@@ -76,6 +76,17 @@ def _read_source(path: Path) -> str:
             return file.read()
 
 
+def _protocol_module(path: Path, root: Path) -> tuple[str, bool]:
+    relative = path.relative_to(root)
+    is_package = path.name == "__init__.py"
+    parts = relative.parts[:-1]
+    if parts[:1] == ("src",) and not (root / "src" / "__init__.py").is_file():
+        parts = parts[1:]
+    if not is_package:
+        parts = (*parts, path.stem)
+    return _display_path(".".join(parts)), is_package
+
+
 def _check(
     target: Path,
     respect_gitignore: bool,
@@ -84,6 +95,8 @@ def _check(
     max_module_lines: int | None,
     max_complexity: int | None,
     report_only: bool,
+    protocol_mode: str | None,
+    protocol_stdlib: str,
 ) -> int:
     from ._native import ScanSession, discover_python_files
 
@@ -121,6 +134,15 @@ def _check(
         report(_display_path(target.as_posix()), message)
         return 2
 
+    protocol_root = target if stat.S_ISDIR(mode) else target.parent
+    if protocol_mode is not None:
+        protocol_root = protocol_root.absolute()
+        while (
+            protocol_root != protocol_root.parent
+            and (protocol_root / "__init__.py").is_file()
+        ):
+            protocol_root = protocol_root.parent
+
     for raw_path, error in discovered:
         path = Path(raw_path)
         spelling = path.as_posix()
@@ -148,6 +170,9 @@ def _check(
                 min_similarity is not None,
                 max_module_lines is not None,
                 max_complexity is not None,
+                _protocol_module(path.absolute(), protocol_root)
+                if protocol_mode is not None
+                else None,
             )
         except UnicodeError as exc:
             # Some codecs can decode lone surrogates, which Rust strings cannot carry.
@@ -180,6 +205,20 @@ def _check(
                             sys.stdout,
                         )
                     )
+
+    if protocol_mode is not None:
+        for path, line, name, protocol, usage in session.protocol_findings(
+            protocol_mode == "structural", protocol_stdlib
+        ):
+            had_findings = True
+            message = (
+                f"{path}:{line}: {_visible(name)} implicitly implements "
+                f"{_visible(protocol)}"
+            )
+            if usage is not None:
+                usage_path, usage_line = usage
+                message += f" (used at {usage_path}:{usage_line})"
+            print(_for_stream(message, sys.stdout))
 
     def occurrence_key(item: tuple[str, int, str]) -> tuple[str, int, str]:
         display, line, name = item
@@ -253,6 +292,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         ("duplicates", "find exact structural duplicates"),
         ("module-size", "find oversized Python modules"),
         ("complexity", "find functions with high cognitive complexity"),
+        ("protocols", "find implicit protocol implementations"),
     ):
         scan = commands.add_parser(command, help=help_text, allow_abbrev=False)
         scan.add_argument(
@@ -274,7 +314,11 @@ def main(argv: Sequence[str] | None = None) -> int:
             help="report findings without failing the command",
         )
         scan.set_defaults(
-            min_similarity=None, max_module_lines=None, max_complexity=None
+            min_similarity=None,
+            max_module_lines=None,
+            max_complexity=None,
+            protocol_mode=None,
+            protocol_stdlib="referenced",
         )
         if command == "duplicates":
             scan.set_defaults(min_similarity=100)
@@ -302,6 +346,19 @@ def main(argv: Sequence[str] | None = None) -> int:
                 default=_DEFAULT_MAX_COMPLEXITY,
                 help="maximum cognitive complexity per function (default: %(default)s)",
             )
+        if command in {"check", "protocols"}:
+            scan.add_argument(
+                "--protocol-mode",
+                choices=("usage", "structural"),
+                default="usage",
+                help="evidence required for protocol findings (default: %(default)s)",
+            )
+            scan.add_argument(
+                "--protocol-stdlib",
+                choices=("none", "referenced", "all"),
+                default="referenced",
+                help="standard-library protocol coverage (default: %(default)s)",
+            )
     args = parser.parse_args(argv)
     return _check(
         args.path,
@@ -310,6 +367,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         max_module_lines=args.max_module_lines,
         max_complexity=args.max_complexity,
         report_only=args.report_only,
+        protocol_mode=args.protocol_mode,
+        protocol_stdlib=args.protocol_stdlib,
     )
 
 
