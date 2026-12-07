@@ -3,7 +3,10 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
+mod cluster;
 mod index;
+
+pub(super) use cluster::Algorithm;
 
 #[derive(Clone, Copy, Eq, Hash, PartialEq)]
 pub(super) enum TokenKind {
@@ -100,7 +103,7 @@ impl Search {
             return None;
         }
         let mut matches = Vec::new();
-        // Bound both the output allocation and the work between calls into Python.
+        // Bound both the allocation and the work in each batch.
         for _ in 0..4096 {
             if let Some(&right) = self.right_candidates.get(self.next_right) {
                 let left = self.next_left - 1;
@@ -122,6 +125,18 @@ impl Search {
             }
         }
         Some(matches)
+    }
+
+    pub(super) fn groups<E>(
+        mut self,
+        algorithm: Algorithm,
+        check_interrupt: impl Fn() -> Result<(), E>,
+    ) -> Result<Vec<cluster::Group>, E> {
+        algorithm.groups(
+            self.profiles.len(),
+            std::iter::from_fn(|| self.next_batch()),
+            check_interrupt,
+        )
     }
 }
 

@@ -158,16 +158,13 @@ def test_similarity_defaults_scores_and_exact_mode(tmp_path: Path) -> None:
         "  source.py:1: a",
         "  source.py:18: c",
     ]
-    near, first, third, separator, second = similar.stdout.removeprefix(
-        exact.stdout
-    ).splitlines()
-    score = float(near.removeprefix("Similar functions 1 (").removesuffix("%):"))
+    near, *members = similar.stdout.splitlines()
+    score = float(near.removeprefix("Similar group 1 (").removesuffix("%):"))
     assert 90 <= score < 100
-    assert [first, third, separator, second] == [
+    assert members == [
         "  source.py:1: a",
-        "  source.py:18: c",
-        "  matches",
         "  source.py:9: b",
+        "  source.py:18: c",
     ]
     stricter = _run(tmp_path, "check", "--min-similarity", str(int(score) + 1))
     assert (stricter.returncode, stricter.stdout, stricter.stderr) == (
@@ -184,6 +181,34 @@ def test_invalid_similarity_threshold(tmp_path: Path, value: str) -> None:
     assert "expected an integer from 1 to 100" in result.stderr
 
 
+@pytest.mark.parametrize("command", ["similar", "check"])
+def test_clustering_handles_a_chain_of_near_matches(
+    tmp_path: Path, command: str
+) -> None:
+    (tmp_path / "source.py").write_text(
+        "def a(x): return process(x, 0, 0, 0, 0)\n"
+        "def b(x): return process(x, 1, 0, 0, 0)\n"
+        "def c(x): return process(x, 1, 1, 1, 1)\n",
+        encoding="utf-8",
+    )
+    complete = _run(tmp_path, command)
+    assert (complete.returncode, complete.stderr) == (1, "")
+    assert complete.stdout.splitlines() == [
+        "Similar group 1 (97.05%):",
+        "  source.py:1: a",
+        "  source.py:2: b",
+    ]
+
+    connected = _run(tmp_path, command, "--clustering", "connected-components")
+    assert (connected.returncode, connected.stderr) == (1, "")
+    assert connected.stdout.splitlines() == [
+        "Similar group 1 (weakest link 91.17%):",
+        "  source.py:1: a",
+        "  source.py:2: b",
+        "  source.py:3: c",
+    ]
+
+
 def test_default_cutoff_includes_a_match_at_90_percent(tmp_path: Path) -> None:
     (tmp_path / "source.py").write_text(
         "def first(item): item.total\ndef second(value): value.tax\n",
@@ -193,7 +218,7 @@ def test_default_cutoff_includes_a_match_at_90_percent(tmp_path: Path) -> None:
     match = _run(tmp_path, "check")
     assert (match.returncode, match.stderr) == (1, "")
     assert match.stdout.splitlines() == [
-        "Similar functions 1 (90.00%):",
+        "Similar group 1 (90.00%):",
         "  source.py:1: first",
         "  source.py:2: second",
     ]
@@ -247,26 +272,15 @@ def test_each_changed_slice_bound_counts_as_an_edit(tmp_path: Path) -> None:
     assert "source.py:23: second" in result.stdout
 
 
-def test_dense_similarity_scan_streams_each_pair_once() -> None:
+def test_dense_similarity_scan_reports_one_group() -> None:
     size = 100
     session = _native.ScanSession(90)
     source = "".join(f"def case_{i}(x): return process(x, {i})\n" for i in range(size))
     assert not session.add_file("source.py", source)
 
-    locations, search = session.similarity_search()
-    assert len(locations) == size
-    seen = set()
-    batch_count = 0
-    while (batch := search.next_batch()) is not None:
-        batch_count += 1
-        assert len(batch) <= 4096
-        for score, left, right in batch:
-            assert 9000 <= score < 10000
-            assert 0 <= left < right < size
-            assert (left, right) not in seen
-            seen.add((left, right))
-    assert len(seen) == size * (size - 1) // 2
-    assert batch_count > 1
+    expected = [(9473, [("source.py", i + 1, f"case_{i}") for i in range(size)])]
+    assert session.similarity_groups("complete-linkage") == expected
+    assert session.similarity_groups("connected-components") == expected
 
 
 def test_parse_and_scope_errors_take_precedence_over_duplicates(tmp_path: Path) -> None:

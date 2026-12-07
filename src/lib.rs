@@ -18,9 +18,10 @@ mod _native {
 
     use super::*;
     use crate::scan::{Diagnostic, ReviewCheck, ReviewFinding, ScanChecks, Scanner};
-    use crate::{protocols, similarity};
+    use crate::{protocols, similarity::Algorithm};
 
     type Location = (String, usize, String);
+    type SimilarityGroup = (u16, Vec<Location>);
     type FileChecks = (Vec<Diagnostic>, Option<usize>, Vec<(usize, String, usize)>);
 
     #[pyfunction]
@@ -115,45 +116,37 @@ mod _native {
             py.detach(|| self.scanner.review_findings())
         }
 
-        fn groups(&self) -> Vec<Vec<Location>> {
-            self.scanner
-                .groups()
-                .into_iter()
-                .map(|group| {
-                    group
-                        .into_iter()
-                        .map(|(path, line, name)| (path.to_string(), line, name))
-                        .collect()
-                })
-                .collect()
-        }
-
-        fn similarity_search(&self, py: Python<'_>) -> (Vec<Vec<Location>>, SimilaritySearch) {
+        fn similarity_groups(
+            &self,
+            py: Python<'_>,
+            algorithm: &str,
+        ) -> PyResult<Vec<SimilarityGroup>> {
+            let algorithm = match algorithm {
+                "complete-linkage" => Algorithm::CompleteLinkage,
+                "connected-components" => Algorithm::ConnectedComponents,
+                _ => {
+                    return Err(pyo3::exceptions::PyValueError::new_err(
+                        "expected complete-linkage or connected-components",
+                    ));
+                }
+            };
             py.detach(|| {
-                let (groups, search) = self.scanner.similarity_search(self.min_similarity);
-                let groups = groups
+                let groups =
+                    self.scanner
+                        .similarity_groups(self.min_similarity, algorithm, || {
+                            Python::attach(|py| py.check_signals())
+                        })?;
+                Ok(groups
                     .into_iter()
-                    .map(|group| {
-                        group
+                    .map(|(score, group)| {
+                        let locations = group
                             .into_iter()
                             .map(|(path, line, name)| (path.to_string(), line, name))
-                            .collect()
+                            .collect();
+                        (score, locations)
                     })
-                    .collect();
-                (groups, SimilaritySearch { search })
+                    .collect())
             })
-        }
-    }
-
-    #[pyclass]
-    struct SimilaritySearch {
-        search: similarity::Search,
-    }
-
-    #[pymethods]
-    impl SimilaritySearch {
-        fn next_batch(&mut self, py: Python<'_>) -> Option<Vec<similarity::Match>> {
-            py.detach(|| self.search.next_batch())
         }
     }
 }

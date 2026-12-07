@@ -10,6 +10,7 @@ it, Biopsy scans the current directory. Directories are scanned recursively.
 ```sh
 uv run biopsy check src/
 uv run biopsy similar src/ --min-similarity 95
+uv run biopsy similar src/ --clustering connected-components
 uv run biopsy duplicates src/biopsy/_cli.py
 uv run biopsy module-size src/ --max-module-lines 800
 uv run biopsy complexity src/ --max-complexity 12
@@ -56,12 +57,19 @@ distinguishes syntax roles such as the lower and upper bounds of a slice.
 Distinct implementations score below 100%, with scores rounded down to
 two decimal places.
 
-Each finding displays a score, with the path, definition line, and qualified
-name of every occurrence. Exact duplicates appear in 100% groups. A match
-below 100% compares two distinct implementations. If an implementation has
-multiple exact copies, the report lists them together on the same side.
-See [how Biopsy matches Python functions](docs/function-matching.md) for
-normalization, scoring, candidate filtering, and performance trade-offs.
+Each group lists two or more definitions with their paths, line numbers, and
+qualified names. Each definition appears in at most one group. Exact copies
+stay together, including when their group contains near matches.
+
+- `--clustering complete-linkage` (default) requires every pair in a group
+  to meet the cutoff. The report shows the lowest pair score.
+- `--clustering connected-components` groups definitions linked by qualifying
+  matches. Two definitions can be in the same group through a chain of matches
+  even if their own score is below the cutoff. The report shows the weakest
+  qualifying link.
+
+Groups consisting entirely of exact copies show 100%. For details, see
+[how Biopsy matches Python functions](docs/function-matching.md).
 
 ## Check module size and cognitive complexity
 

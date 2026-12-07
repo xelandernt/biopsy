@@ -10,7 +10,7 @@ Biopsy compares whole function definitions. `biopsy duplicates` and
 | Input | Scope-normalized Python syntax tree | Same tree |
 | Representation | Canonical byte key | Ordered sequence of syntax tokens |
 | Matching | Full-key equality in a hash map | Length and token filters, then bounded Levenshtein distance |
-| Report | One 100% group per repeated key | One scored pair per two distinct keys |
+| Report | One 100% group per repeated key | Disjoint groups of two or more definitions |
 
 ## Parsing and binding resolution
 
@@ -107,18 +107,36 @@ Each filter is a necessary condition for a qualifying token-level match.
 The final distance determines the score. [Block index](../src/similarity/index.rs) ·
 [Verifier](../src/similarity.rs) · [Partition-based similarity joins](https://doi.org/10.14778/2078331.2078340)
 
-## Reporting and performance
+## Clustering and reporting
 
-The CLI reports exact groups first, then streams near matches in deterministic
-candidate order by normalized size and source location. A near match compares
-two distinct implementations and can show several exact copies on either side.
-The native search shares a location table across bounded batches, so it avoids
-holding the complete set of pairwise findings in memory.
+The scanner treats each distinct exact key as a vertex and each verified
+above-cutoff match as a weighted edge. Only distinct keys need to be compared.
+The report expands each key to all of its source locations, including exact
+copies. An unmatched key still produces a 100% group if it has at least two
+occurrences.
+
+- Complete linkage merges the two clusters with the strongest minimum score
+  between their members. A merge requires every cross-cluster pair to qualify.
+  The merged cluster keeps only neighbors common to both clusters, using the
+  smaller of the two scores for each neighbor. Ties use candidate order by
+  normalized token count and first source location. The reported score is the
+  minimum pair score across the group.
+- Connected components joins clusters whenever a verified match connects them.
+  The reported score is the minimum qualifying edge score in the component.
+  Some member pairs may fall below the cutoff.
+
+Groups and their members are displayed in source-location order.
+
+## Performance
 
 Expected exact grouping work is proportional to the total encoded key size
 under normal hash-map load. Nested candidates can encode the same subtree more
 than once. At cutoffs of 75% or below, four-token blocks provide no minimum
-hit count, so candidate selection falls back to length filtering. In the
-worst case the near search considers quadratically many candidate pairs,
-and reporting every match takes time proportional to the output size.
-[CLI reporting](../src/biopsy/_cli.py) · [Historical exact-match benchmarks](benchmarks/duplicate-python-functions.md)
+hit count, so candidate selection falls back to length filtering. Clustering
+reduces report size. The near search can still consider quadratically many
+candidate pairs. Complete linkage maintains one merge priority per candidate
+and uses a matrix of two-byte scores when the match graph is dense. A dense set
+of matches can still require quadratic memory. Connected components consumes
+bounded batches of matches and uses a disjoint-set structure with memory
+linear in the number of distinct keys for grouping.
+[Clustering](../src/similarity/cluster.rs) · [CLI reporting](../src/biopsy/_cli.py) · [Historical exact-match benchmarks](benchmarks/duplicate-python-functions.md)

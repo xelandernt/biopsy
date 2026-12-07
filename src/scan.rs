@@ -28,6 +28,7 @@ pub(super) enum ReviewCheck {
 }
 
 pub(super) type Occurrence = (Arc<str>, usize, String);
+pub(super) type SimilarityGroup = (u16, Vec<Occurrence>);
 
 pub(super) struct ScanChecks {
     pub(super) similarity: bool,
@@ -272,12 +273,18 @@ impl<S: BuildHasher> Scanner<S> {
         groups
     }
 
-    pub(super) fn similarity_search(
+    pub(super) fn similarity_groups<E>(
         &self,
         threshold: u8,
-    ) -> (Vec<Vec<Occurrence>>, similarity::Search) {
+        algorithm: similarity::Algorithm,
+        check_interrupt: impl Fn() -> Result<(), E>,
+    ) -> Result<Vec<SimilarityGroup>, E> {
         if self.interner.is_none() {
-            return (Vec::new(), similarity::Search::new(Vec::new()));
+            return Ok(self
+                .groups()
+                .into_iter()
+                .map(|group| (10_000, group))
+                .collect());
         }
         let mut candidates: Vec<_> = self
             .by_key
@@ -293,7 +300,7 @@ impl<S: BuildHasher> Scanner<S> {
             })
             .collect();
         candidates.sort_unstable_by(|a, b| (a.0, a.1).cmp(&(b.0, b.1)));
-        let (groups, profiles) = candidates
+        let (mut locations, profiles): (Vec<_>, _) = candidates
             .into_iter()
             .map(|(_, _, candidate, tokens)| {
                 (
@@ -302,7 +309,24 @@ impl<S: BuildHasher> Scanner<S> {
                 )
             })
             .unzip();
-        (groups, similarity::Search::new(profiles))
+        let mut groups: Vec<_> = similarity::Search::new(profiles)
+            .groups(algorithm, check_interrupt)?
+            .into_iter()
+            .map(|(score, members)| {
+                let occurrences = members
+                    .into_iter()
+                    .flat_map(|id| std::mem::take(&mut locations[id]))
+                    .collect();
+                (score, occurrences)
+            })
+            .collect();
+        groups.extend(
+            locations
+                .into_iter()
+                .filter(|group| group.len() > 1)
+                .map(|group| (10_000, group)),
+        );
+        Ok(groups)
     }
 }
 

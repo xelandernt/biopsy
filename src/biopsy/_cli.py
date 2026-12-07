@@ -92,6 +92,7 @@ def _check(
     respect_gitignore: bool,
     *,
     min_similarity: int | None,
+    clustering: str,
     max_module_lines: int | None,
     max_complexity: int | None,
     report_only: bool,
@@ -245,39 +246,21 @@ def _check(
         display, line, name = item
         return _for_stream(f"  {display}:{line}: {_visible(name)}\n", sys.stdout)
 
-    groups = [sorted(group, key=occurrence_key) for group in session.groups()]
-    groups.sort(key=lambda group: occurrence_key(group[0]))
-    for number, group in enumerate(groups, 1):
-        print(f"Duplicate group {number} (100%):")
+    groups = session.similarity_groups(clustering)
+    for _, group in groups:
+        group.sort(key=occurrence_key)
+    groups.sort(key=lambda finding: occurrence_key(finding[1][0]))
+    for number, (score, group) in enumerate(groups, 1):
+        if score == 10_000:
+            print(f"Duplicate group {number} (100%):")
+        else:
+            label = "weakest link " if clustering == "connected-components" else ""
+            print(f"Similar group {number} ({label}{score // 100}.{score % 100:02d}%):")
         sys.stdout.writelines(map(format_occurrence, group))
-
-    candidates, search = session.similarity_search()
-    locations = []
-    for candidate in candidates:
-        candidate.sort(key=occurrence_key)
-        lines = "".join(map(format_occurrence, candidate))
-        locations.append((occurrence_key(candidate[0]), lines, len(candidate) > 1))
-
-    similar_count = 0
-    while (batch := search.next_batch()) is not None:
-        output = []
-        for score, left, right in batch:
-            first, second = locations[left], locations[right]
-            if first[0] > second[0]:
-                first, second = second, first
-            similar_count += 1
-            output.append(
-                f"Similar functions {similar_count} ({score // 100}.{score % 100:02d}%):\n"
-            )
-            output.append(first[1])
-            if first[2] or second[2]:
-                output.append("  matches\n")
-            output.append(second[1])
-        sys.stdout.writelines(output)
 
     if had_error:
         return 2
-    return int(not report_only and bool(had_findings or groups or similar_count))
+    return int(not report_only and bool(had_findings or groups))
 
 
 def _percentage(value: str) -> int:
@@ -337,6 +320,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         )
         scan.set_defaults(
             min_similarity=None,
+            clustering="complete-linkage",
             max_module_lines=None,
             max_complexity=None,
             protocol_mode=None,
@@ -351,6 +335,11 @@ def main(argv: Sequence[str] | None = None) -> int:
                 type=_percentage,
                 default=_DEFAULT_MIN_SIMILARITY,
                 help="minimum similarity from 1 to 100 (default: %(default)s)",
+            )
+            scan.add_argument(
+                "--clustering",
+                choices=("complete-linkage", "connected-components"),
+                help="algorithm for grouping similar functions (default: %(default)s)",
             )
         if command in {"check", "module-size"}:
             scan.add_argument(
@@ -386,6 +375,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         args.path,
         args.respect_gitignore,
         min_similarity=args.min_similarity,
+        clustering=args.clustering,
         max_module_lines=args.max_module_lines,
         max_complexity=args.max_complexity,
         report_only=args.report_only,
