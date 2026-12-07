@@ -1,0 +1,315 @@
+# Biopsy
+
+> A Rust-backed command-line tool for checking Python code.
+
+# Getting started
+
+# Biopsy
+
+```
+uvx biopsy check
+```
+
+[Quickstart](<https://xelandernt.github.io/biopsy/0.0.4/quickstart/index.md>) [CLI reference](<https://xelandernt.github.io/biopsy/0.0.4/cli/index.md>) [Loop I/O examples](<https://xelandernt.github.io/biopsy/0.0.4/loop-io/index.md#examples>)
+
+# Quickstart
+
+This example shows how Biopsy groups two functions with different names and the same structure. The scan is shown with `uvx` first and pip as an alternative.
+
+## Exact duplicate example
+
+In `example.py`, both functions strip whitespace and convert their input to lowercase.
+
+```
+def normalize_tag(tag: str) -> str:
+    return tag.strip().lower()
+
+
+def normalize_category(category: str) -> str:
+    return category.strip().lower()
+```
+
+`uvx` runs Biopsy in an isolated tool environment.
+
+```
+uvx biopsy check example.py
+```
+
+The pip example uses Biopsy installed in the current Python environment.
+
+```
+python -m pip install biopsy
+biopsy check example.py
+```
+
+Both invocations produce the same finding.
+
+```
+Duplicate group 1 (100%, priority 1.00):
+  example.py:1: normalize_tag
+  example.py:5: normalize_category
+```
+
+The report lists each function's file, line, and name. The different function and parameter names have no effect on the score.
+
+## Scan behavior
+
+The default `check` also reports oversized modules, high cognitive complexity, and implicit protocol implementations. A clean scan exits with status `0`, findings with `1`, and scan errors with `2`. With `--report-only`, findings still appear and a successful scan exits with `0`.
+
+The [CLI reference](<https://xelandernt.github.io/biopsy/0.0.4/cli/index.md>) shows examples of individual findings and lists the options for each check.
+
+## Python and wheels
+
+Biopsy requires CPython 3.11 or newer. An installation from source requires Rust when no wheel matches the platform.
+
+# Command reference
+
+# CLI reference
+
+Biopsy reports structural matches, size and complexity limits, and advisory findings. The examples below show the Python source and the resulting reports.
+
+```
+biopsy COMMAND [path] [options]
+```
+
+`biopsy --help` lists commands, and `biopsy COMMAND --help` lists the options for one command. The equivalent `uvx` forms are `uvx biopsy --help` and `uvx biopsy COMMAND --help`.
+
+| Command | What it reports |
+| --- | --- |
+| [`check`](<#options-for-all-scans>) | Runs `similar`, `module-size`, `complexity`, and `protocols` in one scan. |
+| [`similar`](<#similarity-and-duplicates>) | Groups structurally similar functions and methods. |
+| [`duplicates`](<#similarity-and-duplicates>) | Groups exact structural duplicates at 100% similarity. |
+| [`module-size`](<#module-size-and-complexity>) | Reports Python files above the counted-line limit. |
+| [`complexity`](<#module-size-and-complexity>) | Reports functions above the cognitive complexity limit. |
+| [`protocols`](<#protocols>) | Finds classes that satisfy a protocol without inheriting from it. |
+| [`exceptions`](<#advisory-checks>) | Finds exception handlers that return the same empty literal as a normal path through the same `try` statement. |
+| `loops` | Finds [HTTP and SQL operations that depend on a loop variable](<https://xelandernt.github.io/biopsy/0.0.4/loop-io/index.md>). |
+
+## Options for all scans
+
+| Argument or option | Behavior |
+| --- | --- |
+| `path` | A directory to scan recursively or one `.py` file. Defaults to the current directory. |
+| `--respect-gitignore`, `--no-respect-gitignore` | Enable or disable `.gitignore` rules for directory scans. Enabled by default. An explicit file is checked even when ignored. |
+| `--report-only` | Print findings and return success when the scan completes without errors. |
+
+Biopsy reads Python syntax through 3.14 and skips symlinks during directory scans. It does not import the scanned code.
+
+## Similarity and duplicates
+
+`check` and `similar` accept `--min-similarity PERCENT` from 1 to 100 (default 90) and `--clustering` for the grouping algorithm. With `complete-linkage` (the default), each pair in a group meets the cutoff. With `connected-components`, groups can include functions linked through a chain of matches. `duplicates` reports exact structural matches.
+
+The comparison ignores comments, formatting, and consistent renames of parameters and local variables. It keeps attributes, captured names, and literal values. The report lists each group's score and the locations and qualified names of its members.
+
+### Near match with different slice limits
+
+Both functions in `titles.py` normalize whitespace and truncate the result at different lengths.
+
+```
+def preview_title(title: str) -> str:
+    cleaned = " ".join(title.split())
+    return cleaned[:40]
+
+
+def card_title(title: str) -> str:
+    cleaned = " ".join(title.split())
+    return cleaned[:80]
+```
+
+```
+uvx biopsy similar titles.py
+```
+
+```
+Similar group 1 (97.72%, priority 1.95):
+  titles.py:1: preview_title
+  titles.py:6: card_title
+```
+
+The different slice limits lower the score to 97.72%. The pair does not appear in the `duplicates` report.
+
+## Module size and complexity
+
+`check` and `module-size` accept `--max-module-lines LINES` (default 1,000). The count excludes blank lines, comment-only lines, and lines containing only a module, class, or function docstring. Findings show the line count and limit.
+
+`check` and `complexity` accept `--max-complexity SCORE` (default 15). Control-flow branches, nesting, and changes between Boolean operators add to the score. Each named function, method, or nested helper is scored separately. Findings show the function's score and limit. Both limits accept nonnegative integers and report values strictly above the limit.
+
+### Module above its line limit
+
+`labels.py` has three counted lines.
+
+```
+def label(item_id: int) -> str:
+    prefix = "item"
+    return f"{prefix}-{item_id}"
+```
+
+```
+uvx biopsy module-size labels.py --max-module-lines 2
+```
+
+```
+labels.py: module has 3 lines (limit 2)
+```
+
+### Complexity from nested branches
+
+In `ranges.py`, a loop contains one condition inside another.
+
+```
+def count_in_range(values: list[int], upper_limit: int) -> int:
+    count = 0
+    for value in values:
+        if value > 0:
+            if value <= upper_limit:
+                count += 1
+    return count
+```
+
+```
+uvx biopsy complexity ranges.py --max-complexity 5
+```
+
+```
+ranges.py:1: count_in_range has cognitive complexity 6 (limit 5)
+```
+
+The loop adds 1, the first `if` adds 2, and the most deeply nested `if` adds 3.
+
+## Protocols
+
+The `check` and `protocols` commands accept `--protocol-mode usage` (the default) or `--protocol-mode structural`. Usage mode requires a site that ties a class to a protocol, such as a typed return. Structural mode can report a match based on members and method signatures alone. A finding identifies the class and protocol, with a usage location when available.
+
+`--protocol-stdlib referenced` (the default) considers referenced standard-library protocols, `all` considers the whole built-in catalog, and `none` omits that catalog. All three consider protocols defined in the scanned files.
+
+### Protocol satisfied by a class
+
+In `notifications.py`, `ConsoleNotifier` has the method signature required by `Notifier`. The annotated assignment connects the class to the protocol.
+
+```
+from typing import Protocol
+
+
+class Notifier(Protocol):
+    def send(self, message: str) -> None: ...
+
+
+class ConsoleNotifier:
+    def send(self, message: str) -> None:
+        print(message)
+
+
+notifier: Notifier = ConsoleNotifier()
+```
+
+```
+uvx biopsy protocols notifications.py
+```
+
+```
+notifications.py:8: ConsoleNotifier implicitly implements notifications.Notifier (used at notifications.py:13)
+```
+
+## Advisory checks
+
+`exceptions` reports the locations of both returns. `loops` identifies the loop variable, the operation that uses it, and the relevant source locations. Both are separate from the default `check`.
+
+### Same empty return on normal and exception paths
+
+In `parse_ids.py`, the function returns an empty list for empty input and when a value fails to parse.
+
+```
+def parse_ids(values: list[str]) -> list[int]:
+    try:
+        if not values:
+            return []
+        return [int(value) for value in values]
+    except ValueError:
+        return []
+```
+
+```
+uvx biopsy exceptions parse_ids.py
+```
+
+```
+parse_ids.py:7: except ValueError returns [], which is also returned on a normal path (see parse_ids.py:4)
+```
+
+The advisory finding exits with status `0`. The [loop I/O examples](<https://xelandernt.github.io/biopsy/0.0.4/loop-io/index.md#examples>) show the other advisory check.
+
+## Exit status
+
+| Status | Meaning |
+| --- | --- |
+| `0` | The scan completed with no findings, or findings were advisory or run with `--report-only`. |
+| `1` | The scan completed with findings from `check`, `similar`, `duplicates`, `module-size`, `complexity`, or `protocols`. |
+| `2` | A usage or scan error occurred. Errors go to stderr and take precedence over findings. |
+
+# Per-item I/O in Python loops
+
+`biopsy loops [path]` reports HTTP requests and SQL executions that can run once per item. A finding identifies a loop variable and the I/O call that uses it. For a direct call, the secondary location is the loop header. When Biopsy follows a helper, it reports the helper call in the loop and the I/O operation inside the helper. Findings are advisory and exit 0. Scan errors exit 2.
+
+## Supported APIs
+
+Biopsy resolves imports and aliases statically using the files in the scan. It recognizes receivers from parameter annotations, direct constructor calls, and simple local assignments or context managers using those constructors. Scanning does not import third-party packages or execute project code. Biopsy follows one undecorated function call, including an imported helper when its file is part of the scan. Both async helpers and async I/O calls need a direct `await` at their respective call sites. The scan covers `for` and `async for` statement bodies. Comprehensions, lazy or dynamically resolved calls, and deeper call chains are outside its scope.
+
+The numbers in parentheses are one-based positional argument slots, excluding `self`. All listed arguments can also be supplied by keyword. An argument name without a number is matched only by keyword. Awaited entries require a direct `await` of the call.
+
+| Module or receiver type | Calls | Traced arguments | Execution |
+| --- | --- | --- | --- |
+| `requests`, `requests.api` | `request` | `url` (2), `params`, `data`, `json`, `files` | Immediate |
+| `requests`, `requests.api` | `get` | `url` (1), `params` (2), `data`, `json`, `files` | Immediate |
+| `requests`, `requests.api` | `options`, `head`, `delete` | `url` (1), `params`, `data`, `json`, `files` | Immediate |
+| `requests`, `requests.api` | `post` | `url` (1), `data` (2), `json` (3), `params`, `files` | Immediate |
+| `requests`, `requests.api` | `put`, `patch` | `url` (1), `data` (2), `params`, `json`, `files` | Immediate |
+| `requests.Session`, `requests.sessions.Session` | `request` | `url` (2), `params` (3), `data` (4), `json` (16), `files` (7) | Immediate |
+| `requests.Session`, `requests.sessions.Session` | `get`, `options`, `head`, `delete` | `url` (1), `params`, `data`, `json`, `files` | Immediate |
+| `requests.Session`, `requests.sessions.Session` | `post` | `url` (1), `data` (2), `json` (3), `params`, `files` | Immediate |
+| `requests.Session`, `requests.sessions.Session` | `put`, `patch` | `url` (1), `data` (2), `params`, `json`, `files` | Immediate |
+| `httpx` | `request` | `url` (2), `params`, `content`, `data`, `files`, `json` | Immediate |
+| `httpx` | `get`, `options`, `head`, `delete` | `url` (1), `params` | Immediate |
+| `httpx` | `post`, `put`, `patch` | `url` (1), `params`, `content`, `data`, `files`, `json` | Immediate |
+| `httpx.Client` | `request` | `url` (2), `params`, `content`, `data`, `files`, `json` | Immediate |
+| `httpx.Client` | `get`, `options`, `head`, `delete` | `url` (1), `params` | Immediate |
+| `httpx.Client` | `post`, `put`, `patch` | `url` (1), `params`, `content`, `data`, `files`, `json` | Immediate |
+| `httpx.AsyncClient` | `request` | `url` (2), `params`, `content`, `data`, `files`, `json` | Awaited |
+| `httpx.AsyncClient` | `get`, `options`, `head`, `delete` | `url` (1), `params` | Awaited |
+| `httpx.AsyncClient` | `post`, `put`, `patch` | `url` (1), `params`, `content`, `data`, `files`, `json` | Awaited |
+| `sqlalchemy.orm.Session`, `sqlalchemy.orm.session.Session` | `execute`, `scalar`, `scalars` | `statement` (1), `params` (2) | Immediate |
+| `sqlalchemy.ext.asyncio.AsyncSession`, `sqlalchemy.ext.asyncio.session.AsyncSession` | `execute`, `scalar`, `scalars` | `statement` (1), `params` (2) | Awaited |
+
+## Examples
+
+In `items.py`, the loop variable `item_id` reaches the URL of a request.
+
+```
+import requests
+
+
+def fetch_items(ids: list[int]) -> None:
+    for item_id in ids:
+        url = f"https://example.test/items/{item_id}"
+        requests.get(url, timeout=5)
+```
+
+```
+uvx biopsy loops items.py
+```
+
+```
+items.py:7: loop value item_id reaches requests.get(), which can perform I/O per iteration (see items.py:5)
+```
+
+A retry loop that always makes the same request has no loop value in its URL or payload. A loop that stages objects with SQLAlchemy `Session.add()` and executes once afterward also produces no finding.
+
+A directory scan can follow an imported helper when its source is part of the scan. Here, `load_user` produces a finding if it executes a query using `user_id`.
+
+```
+from queries import load_user
+
+for user_id in user_ids:
+    load_user(session, user_id=user_id)
+```
+
+Public signatures are documented in the [Requests API](<https://docs.python-requests.org/en/latest/api/>), [HTTPX API](<https://www.python-httpx.org/api/>), and [SQLAlchemy session API](<https://docs.sqlalchemy.org/en/20/orm/session_api.html>).
