@@ -1,0 +1,66 @@
+name: Publish documentation
+
+on:
+  release:
+    types: [published]
+
+concurrency:
+  group: documentation-releases
+  queue: max
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    if: ${{ !github.event.release.prerelease }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # mike updates its archive from origin/gh-pages.
+      - uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e # v10.4.1
+      - name: Install documentation tools
+        run: |
+          uv sync --locked --only-group docs
+          echo "$PWD/.venv/bin" >> "$GITHUB_PATH"
+      - name: Build and archive the release
+        env:
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+        run: |
+          version="${RELEASE_TAG#v}"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          mike deploy -- "$version"
+          latest="$(mike list --json | jq -er '.[0].version')"
+          mike alias --update-aliases -- "$latest" latest
+          mike set-default latest
+
+          mkdir pages
+          git archive gh-pages | tar -xf - -C pages
+          for file in llms.txt llms-full.txt; do
+            test -s "pages/$version/$file"
+            cp "pages/$latest/$file" "pages/$file"
+          done
+          git push origin refs/heads/gh-pages
+      - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5
+        with:
+          path: pages
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5

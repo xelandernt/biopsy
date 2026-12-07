@@ -1,5 +1,20 @@
 # Repository maintenance
 
+## Documentation
+
+Run `just docs` to serve the site at `http://localhost:8000`. Zensical loads
+the public pages from `docs/` using `mkdocs.yml`.
+
+GitHub Pages uses GitHub Actions as its publishing source. The
+`github-pages` environment allows version tags matching `[0-9]*` or
+`v[0-9]*`. The first eligible release is the first stable GitHub Release
+whose tag contains the documentation workflow.
+
+The loop I/O registry lives in [`src/loop_io/apis.rs`](src/loop_io/apis.rs).
+When adding a signature, update the [supported API table](docs/loop-io.md)
+and add a triggering example and a nearby example that should produce no
+finding. A Rust test compares the table with the registry.
+
 ## Cargo autofix in SHA-256 Git checkouts
 
 `just lint` runs `cargo clippy --fix`. Cargo checks for a version control

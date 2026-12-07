@@ -1,6 +1,6 @@
 # Per-item I/O in Python loops
 
-Run `biopsy loops [path]` to find HTTP requests and SQL executions that can
+`biopsy loops [path]` reports HTTP requests and SQL executions that can
 run once per item. A finding identifies a loop variable and the I/O call that
 uses it. For a direct call, the secondary location is the loop header. When
 Biopsy follows a helper, it reports the helper call in the loop and the I/O
@@ -51,33 +51,42 @@ without a number is matched only by keyword. Awaited entries require a direct
 
 <!-- registry:end -->
 
-The registry lives in [`src/loop_io/apis.rs`](../src/loop_io/apis.rs). To add a
-signature, record its resolved identity, traced arguments, and execution mode.
-Update this table and add a triggering example and a nearby example that should
-produce no finding. A Rust test compares the table with the registry.
-
 ## Examples
+
+In `items.py`, the loop variable `item_id` reaches the URL of a request.
 
 ```python
 import requests
 
-for item_id in ids:
-    url = f"https://example.test/items/{item_id}"
-    requests.get(url, timeout=5)  # reported
+
+def fetch_items(ids: list[int]) -> None:
+    for item_id in ids:
+        url = f"https://example.test/items/{item_id}"
+        requests.get(url, timeout=5)
+```
+
+```sh
+uvx biopsy loops items.py
+```
+
+``` { .text .no-copy }
+items.py:7: loop value item_id reaches requests.get(), which can perform I/O per iteration (see items.py:5)
 ```
 
 A retry loop that always makes the same request has no loop value in its URL
 or payload. A loop that stages objects with SQLAlchemy `Session.add()` and
 executes once afterward also produces no finding.
 
-Scan a directory to follow a helper imported from another file.
+A directory scan can follow an imported helper when its source is part of
+the scan. Here, `load_user` produces a finding if it executes a query using
+`user_id`.
 
 ```python
 from queries import load_user
 
 for user_id in user_ids:
-    load_user(session, user_id=user_id)  # reported if it executes a query using user_id
+    load_user(session, user_id=user_id)
 ```
 
-See the public signatures in the [Requests API](https://docs.python-requests.org/en/latest/api/),
+Public signatures are documented in the [Requests API](https://docs.python-requests.org/en/latest/api/),
 [HTTPX API](https://www.python-httpx.org/api/), and [SQLAlchemy session API](https://docs.sqlalchemy.org/en/20/orm/session_api.html).

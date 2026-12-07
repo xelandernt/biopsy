@@ -1,10 +1,12 @@
 # Python environments, caches, and distributions
 /.venv/
+/.venv-docs/
 __pycache__/
 /.pytest_cache/
 /.ruff_cache/
 /dist/
 /build/
+/site/
 *.egg-info/
 *.so
 *.pyd

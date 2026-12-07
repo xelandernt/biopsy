@@ -16,6 +16,7 @@ biopsy = "biopsy._cli:main"
 
 [dependency-groups]
 dev = ["prek", "pytest", "ruff", "ty"]
+docs = ["mike", "zensical==0.1.5"]
 
 [build-system]
 requires = ["setuptools>=80", "setuptools-rust>=1.14", "setuptools-scm>=9"]
@@ -47,6 +48,10 @@ cache-keys = [
     { file = "src/**/*.rs" },
     { git = { commit = true, tags = true } },
 ]
+
+[tool.uv.sources]
+# Zensical's compatibility fork supplies the versioned deployment command.
+mike = { git = "https://github.com/squidfunk/mike.git", rev = "2d4ad799442f4592db8ad53b179bfb33db8c69ac" }
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

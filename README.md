@@ -2,6 +2,9 @@
 
 `biopsy` is a Rust-backed Python package for checking Python code.
 
+See the [Biopsy documentation](https://xelandernt.github.io/biopsy/) for
+installation, a quickstart, and the CLI reference.
+
 ## Run checks
 
 Pass a directory or a single `.py` file as a positional argument. If you omit

@@ -1,0 +1,79 @@
+site_name: Biopsy
+site_description: A Rust-backed command-line tool for checking Python code.
+site_url: https://xelandernt.github.io/biopsy/
+repo_url: https://github.com/xelandernt/biopsy
+
+exclude_docs: |
+  /benchmarks/
+  /intent/
+  /function-matching.md
+
+nav:
+  - Home: index.md
+  - Quickstart: quickstart.md
+  - CLI reference: cli.md
+  - Per-item I/O in Python loops: loop-io.md
+
+extra_css:
+  - stylesheets/palette.css
+
+theme:
+  name: material
+  palette:
+    - media: "(prefers-color-scheme)"
+      toggle:
+        icon: lucide/sun-moon
+        name: Switch to light mode
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      primary: custom
+      accent: custom
+      toggle:
+        icon: lucide/sun
+        name: Switch to dark mode
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      primary: custom
+      accent: custom
+      toggle:
+        icon: lucide/moon
+        name: Switch to system preference
+  features:
+    - content.action.copy
+    - content.code.copy
+    - content.tabs.link
+    - navigation.footer
+    - navigation.top
+
+extra:
+  version:
+    provider: mike
+    default: latest
+
+plugins:
+  - search
+  - meta-descriptions:
+      trim: true
+  - minify:
+      minify_html: true
+  - mike:
+      alias_type: redirect
+  - llmstxt:
+      full_output: llms-full.txt
+      sections:
+        Getting started:
+          - index.md
+          - quickstart.md
+        Command reference:
+          - cli.md
+          - loop-io.md
+
+markdown_extensions:
+  - admonition
+  - attr_list
+  - pymdownx.superfences
+  - pymdownx.tabbed:
+      alternate_style: true
+  - tables
+  - toc:
+      permalink: true

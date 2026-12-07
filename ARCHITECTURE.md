@@ -1,5 +1,23 @@
 # Architecture
 
+## Documentation publishing
+
+Zensical builds the public guide and CLI reference from `docs/`. The
+documentation workflow checks out each stable GitHub Release, and the
+Zensical-compatible Mike fork stores its rendered site and the version
+selector's index on `gh-pages`. The branch is a build archive. GitHub Pages
+serves the assembled Actions artifact containing every archived version.
+The homepage opens the highest published documentation version.
+
+Zensical's `llmstxt` plugin generates an index, Markdown pages, and a
+combined text export for each release. The artifact also includes the
+highest version's `llms.txt` and `llms-full.txt` at the site root.
+
+The site uses Zensical's built-in theme controls for system, light, and dark
+appearance, navigation, and copying examples or pages. The
+`meta-descriptions` plugin generates page descriptions from introductory
+paragraphs, and `minify` reduces the generated HTML.
+
 ## Whole-function similarity
 
 The Rust scanner owns normalization, candidate selection, scoring, and

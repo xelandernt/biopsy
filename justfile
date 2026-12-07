@@ -2,6 +2,7 @@
 _:
     @just --list --list-submodules
 
+
 install:
     uv sync --locked
 
@@ -38,3 +39,6 @@ fmt:
 
 build:
     uv build
+
+docs:
+    UV_PROJECT_ENVIRONMENT=.venv-docs uv run --no-active --locked --only-group docs zensical serve
