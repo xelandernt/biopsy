@@ -41,11 +41,11 @@ def test_recursive_groups_are_sorted_repeatable_and_read_only(tmp_path: Path) ->
         (tmp_path / path).write_text(source, encoding="utf-8")
 
     expected = (
-        "Duplicate group 1 (100%):\n"
+        "Duplicate group 1 (100%, priority 1.00):\n"
         "  a.py:1: first\n"
         "  tests/case.py:3: second\n"
         "  z.py:1: third\n"
-        "Duplicate group 2 (100%):\n"
+        "Duplicate group 2 (100%, priority 1.00):\n"
         "  a.py:2: add\n"
         "  z.py:2: last\n"
     )
@@ -72,7 +72,7 @@ def test_groups_async_methods_and_nested_functions(tmp_path: Path) -> None:
     result = _run(tmp_path, "duplicates")
     assert (result.returncode, result.stderr) == (1, "")
     header, method, nested, module = result.stdout.splitlines()
-    assert header == "Duplicate group 1 (100%):"
+    assert header == "Duplicate group 1 (100%, priority 1.00):"
     assert method == "  mixed.py:2: Reader.method"
     assert nested in (
         "  mixed.py:4: enclosing.nested",
@@ -94,7 +94,7 @@ def test_nested_captures_are_relative_to_the_compared_function(tmp_path: Path) -
     result = _run(tmp_path, "duplicates")
     assert (result.returncode, result.stderr) == (1, "")
     assert result.stdout.splitlines() == [
-        "Duplicate group 1 (100%):",
+        "Duplicate group 1 (100%, priority 1.00):",
         "  nested.py:1: outer",
         "  nested.py:4: equivalent",
     ]
@@ -154,12 +154,16 @@ def test_similarity_defaults_scores_and_exact_mode(tmp_path: Path) -> None:
         "",
     )
     assert exact.stdout.splitlines() == [
-        "Duplicate group 1 (100%):",
+        "Duplicate group 1 (100%, priority 6.00):",
         "  source.py:1: a",
         "  source.py:18: c",
     ]
     near, *members = similar.stdout.splitlines()
-    score = float(near.removeprefix("Similar group 1 (").removesuffix("%):"))
+    score_text, priority = (
+        near.removeprefix("Similar group 1 (").removesuffix("):").split("%, priority ")
+    )
+    score = float(score_text)
+    assert priority == f"{6 * score / 100:.2f}"
     assert 90 <= score < 100
     assert members == [
         "  source.py:1: a",
@@ -181,6 +185,37 @@ def test_invalid_similarity_threshold(tmp_path: Path, value: str) -> None:
     assert "expected an integer from 1 to 100" in result.stderr
 
 
+def test_priority_ranks_longer_near_matches_ahead_of_short_duplicates(
+    tmp_path: Path,
+) -> None:
+    (tmp_path / "source.py").write_text(
+        "def getter_a(item): return item.value\n"
+        "def getter_b(item): return item.value\n"
+        'def longer_a(item):\n    """Read an item."""\n'
+        "    if item.ready:\n        record(item)\n"
+        "    return process(item, 1)\n"
+        'def longer_b(item):\n    """Read an item."""\n'
+        "    if item.ready:\n        record(item)\n"
+        "    return process(item, 2)\n",
+        encoding="utf-8",
+    )
+
+    result = _run(tmp_path, "similar")
+    assert (result.returncode, result.stderr) == (1, "")
+    near, *members = result.stdout.splitlines()
+    score, priority = (
+        near.removeprefix("Similar group 1 (").removesuffix("):").split("%, priority ")
+    )
+    assert priority == f"{3 * float(score) / 100:.2f}"
+    assert members == [
+        "  source.py:3: longer_a",
+        "  source.py:8: longer_b",
+        "Duplicate group 2 (100%, priority 1.00):",
+        "  source.py:1: getter_a",
+        "  source.py:2: getter_b",
+    ]
+
+
 @pytest.mark.parametrize("command", ["similar", "check"])
 def test_clustering_handles_a_chain_of_near_matches(
     tmp_path: Path, command: str
@@ -194,7 +229,7 @@ def test_clustering_handles_a_chain_of_near_matches(
     complete = _run(tmp_path, command)
     assert (complete.returncode, complete.stderr) == (1, "")
     assert complete.stdout.splitlines() == [
-        "Similar group 1 (97.05%):",
+        "Similar group 1 (97.05%, priority 0.97):",
         "  source.py:1: a",
         "  source.py:2: b",
     ]
@@ -202,7 +237,7 @@ def test_clustering_handles_a_chain_of_near_matches(
     connected = _run(tmp_path, command, "--clustering", "connected-components")
     assert (connected.returncode, connected.stderr) == (1, "")
     assert connected.stdout.splitlines() == [
-        "Similar group 1 (weakest link 91.17%):",
+        "Similar group 1 (weakest link 91.17%, priority 0.91):",
         "  source.py:1: a",
         "  source.py:2: b",
         "  source.py:3: c",
@@ -218,7 +253,7 @@ def test_default_cutoff_includes_a_match_at_90_percent(tmp_path: Path) -> None:
     match = _run(tmp_path, "check")
     assert (match.returncode, match.stderr) == (1, "")
     assert match.stdout.splitlines() == [
-        "Similar group 1 (90.00%):",
+        "Similar group 1 (90.00%, priority 0.90):",
         "  source.py:1: first",
         "  source.py:2: second",
     ]
@@ -278,7 +313,7 @@ def test_dense_similarity_scan_reports_one_group() -> None:
     source = "".join(f"def case_{i}(x): return process(x, {i})\n" for i in range(size))
     assert not session.add_file("source.py", source)
 
-    expected = [(9473, [("source.py", i + 1, f"case_{i}") for i in range(size)])]
+    expected = [(9473, 1, [("source.py", i + 1, f"case_{i}") for i in range(size)])]
     assert session.similarity_groups("complete-linkage") == expected
     assert session.similarity_groups("connected-components") == expected
 
@@ -298,7 +333,7 @@ def test_parse_and_scope_errors_take_precedence_over_duplicates(tmp_path: Path) 
     assert "bad_parse.py:2:" in result.stderr
     assert "bad_scope.py:2:" in result.stderr
     assert result.stdout.splitlines() == [
-        "Duplicate group 1 (100%):",
+        "Duplicate group 1 (100%, priority 1.00):",
         "  parsed.py:1: first",
         "  parsed.py:2: second",
     ]
@@ -322,7 +357,7 @@ def test_unsafe_source_is_reported_without_losing_other_groups(
     assert result.returncode == 2, result.stderr
     assert result.stderr.startswith("bad.py:")
     assert result.stdout.splitlines() == [
-        "Duplicate group 1 (100%):",
+        "Duplicate group 1 (100%, priority 1.00):",
         "  good_a.py:1: first",
         "  good_b.py:1: second",
     ]
@@ -345,7 +380,7 @@ def test_pep263_and_decode_errors(tmp_path: Path) -> None:
     assert "unknown encoding" in result.stderr
     assert "biopsy-unknown" in result.stderr
     assert result.stdout.splitlines() == [
-        "Duplicate group 1 (100%):",
+        "Duplicate group 1 (100%, priority 1.00):",
         "  latin.py:2: first",
         "  utf8.py:1: second",
     ]
@@ -374,7 +409,7 @@ def test_second_line_encoding_cookie(
     result = _run(tmp_path, "check")
     assert (result.returncode, result.stderr) == (1, "")
     assert result.stdout.splitlines() == [
-        "Duplicate group 1 (100%):",
+        "Duplicate group 1 (100%, priority 1.00):",
         "  latin.py:3: first",
         "  utf8.py:1: second",
     ]
@@ -469,7 +504,7 @@ def test_recursive_scan_respects_nested_gitignores(
     result = _run(tmp_path, "check")
     assert (result.returncode, result.stderr) == (1, "")
     assert result.stdout.splitlines() == [
-        "Duplicate group 1 (100%):",
+        "Duplicate group 1 (100%, priority 1.00):",
         "  local_only.py:1: first",
         "  nested/anchored.py:1: second",
         "  nested/generated_keep.py:1: third",
@@ -488,7 +523,7 @@ def test_explicit_directory_scan_respects_parent_gitignore(tmp_path: Path) -> No
     result = _run(tmp_path, "check", "src")
     assert (result.returncode, result.stderr) == (1, "")
     assert result.stdout.splitlines() == [
-        "Duplicate group 1 (100%):",
+        "Duplicate group 1 (100%, priority 1.00):",
         "  src/visible.py:1: first",
         "  src/visible.py:2: second",
     ]
@@ -541,7 +576,7 @@ def test_outer_gitignore_stops_at_nested_repository(
 
     result = _run(tmp_path, "check", *(() if target is None else (target,)))
     expected = [
-        "Duplicate group 1 (100%):",
+        "Duplicate group 1 (100%, priority 1.00):",
         "  nested/src/anchored.py:1: anchored",
         "  nested/src/generated/copy.py:1: generated",
     ]
@@ -576,7 +611,7 @@ def test_outer_gitignore_applies_past_invalid_git_marker(
     result = _run(tmp_path, "check", *(() if target is None else (target,)))
     assert (result.returncode, result.stderr) == (1, "")
     assert result.stdout.splitlines() == [
-        "Duplicate group 1 (100%):",
+        "Duplicate group 1 (100%, priority 1.00):",
         "  nested/src/visible.py:1: first",
         "  nested/src/visible.py:2: second",
     ]
@@ -621,7 +656,7 @@ def test_gitignore_pattern_matching(
     result = _run(tmp_path, "check")
     assert (result.returncode, result.stderr) == (1, "")
     assert result.stdout.splitlines() == [
-        "Duplicate group 1 (100%):",
+        "Duplicate group 1 (100%, priority 1.00):",
         *(f"  {path}:1: copy" for path in sorted((*scanned, "reference.py"))),
     ]
 
@@ -635,7 +670,7 @@ def test_explicit_file_scan_overrides_gitignore(tmp_path: Path) -> None:
     explicit = _run(tmp_path, "check", "ignored.py")
     assert (explicit.returncode, explicit.stderr) == (1, "")
     assert explicit.stdout.splitlines() == [
-        "Duplicate group 1 (100%):",
+        "Duplicate group 1 (100%, priority 1.00):",
         "  ignored.py:1: first",
         "  ignored.py:2: second",
     ]
@@ -658,7 +693,7 @@ def test_no_respect_gitignore_includes_ignored_files(tmp_path: Path) -> None:
     override = _run(tmp_path, "check", ".", "--no-respect-gitignore")
     assert (override.returncode, override.stderr) == (1, "")
     assert override.stdout.splitlines() == [
-        "Duplicate group 1 (100%):",
+        "Duplicate group 1 (100%, priority 1.00):",
         "  generated/copy.py:1: first",
         "  source.py:1: second",
     ]
@@ -685,7 +720,7 @@ def test_scan_does_not_use_dot_ignore_or_global_gitignore(
     result = _run(project, "check")
     assert (result.returncode, result.stderr) == (1, "")
     assert result.stdout.splitlines() == [
-        "Duplicate group 1 (100%):",
+        "Duplicate group 1 (100%, priority 1.00):",
         "  global.py:1: first",
         "  local.py:1: second",
     ]
@@ -770,7 +805,7 @@ def test_surrogate_path_does_not_collide_with_literal_escape(tmp_path: Path) -> 
     result = _run(tmp_path, "check")
     assert (result.returncode, result.stderr) == (1, "")
     assert result.stdout.splitlines() == [
-        "Duplicate group 1 (100%):",
+        "Duplicate group 1 (100%, priority 1.00):",
         r"  odd\\udcff.py:1: second",
         r"  odd\udcff.py:1: first",
     ]
@@ -792,7 +827,7 @@ def test_check_scans_only_the_selected_directory(
     result = _run(tmp_path, "check", str(path))
     assert (result.returncode, result.stderr) == (1, "")
     assert result.stdout.splitlines() == [
-        "Duplicate group 1 (100%):",
+        "Duplicate group 1 (100%, priority 1.00):",
         f"  {(path / 'a.py').as_posix()}:1: first",
         f"  {(path / 'sub' / 'b.py').as_posix()}:1: second",
     ]
@@ -807,7 +842,7 @@ def test_check_scans_one_python_file(tmp_path: Path) -> None:
     result = _run(tmp_path, "check", "sample.py")
     assert (result.returncode, result.stderr) == (1, "")
     assert result.stdout.splitlines() == [
-        "Duplicate group 1 (100%):",
+        "Duplicate group 1 (100%, priority 1.00):",
         "  sample.py:1: first",
         "  sample.py:2: second",
     ]

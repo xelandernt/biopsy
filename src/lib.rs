@@ -21,7 +21,7 @@ mod _native {
     use crate::{protocols, similarity::Algorithm};
 
     type Location = (String, usize, String);
-    type SimilarityGroup = (u16, Vec<Location>);
+    type SimilarityGroup = (u16, usize, Vec<Location>);
     type FileChecks = (Vec<Diagnostic>, Option<usize>, Vec<(usize, String, usize)>);
 
     #[pyfunction]
@@ -138,12 +138,13 @@ mod _native {
                         })?;
                 Ok(groups
                     .into_iter()
-                    .map(|(score, group)| {
+                    .map(|group| {
                         let locations = group
+                            .occurrences
                             .into_iter()
                             .map(|(path, line, name)| (path.to_string(), line, name))
                             .collect();
-                        (score, locations)
+                        (group.score, group.statements, locations)
                     })
                     .collect())
             })

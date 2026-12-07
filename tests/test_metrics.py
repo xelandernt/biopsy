@@ -55,12 +55,14 @@ def test_check_runs_both_metrics_and_report_only_preserves_findings(
     findings = capsys.readouterr().out
     assert "large.py: module has 1001 lines (limit 1000)\n" in findings
     assert "nested.py:1: nested has cognitive complexity 21 (limit 15)\n" in findings
-    assert "Duplicate group 1 (100%):" in findings
+    assert "Duplicate group 1 (100%, priority 1.00):" in findings
 
     assert _cli.main(["check", "--report-only"]) == 0
     assert capsys.readouterr().out == findings
     assert _cli.main(["duplicates", "--report-only"]) == 0
-    assert capsys.readouterr().out.startswith("Duplicate group 1 (100%):")
+    assert capsys.readouterr().out.startswith(
+        "Duplicate group 1 (100%, priority 1.00):"
+    )
 
     Path("invalid.py").write_text("def broken(", encoding="utf-8")
     assert _cli.main(["check", "--report-only"]) == 2

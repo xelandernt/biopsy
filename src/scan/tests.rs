@@ -1,6 +1,21 @@
 use std::hash::{BuildHasherDefault, Hasher};
 
-use super::Scanner;
+use super::{Occurrence, Scanner};
+use crate::similarity::Algorithm;
+
+fn exact_groups(scanner: &Scanner<impl std::hash::BuildHasher>) -> Vec<Vec<Occurrence>> {
+    let mut groups: Vec<_> = scanner
+        .similarity_groups(100, Algorithm::CompleteLinkage, || Ok::<_, ()>(()))
+        .unwrap()
+        .into_iter()
+        .map(|group| group.occurrences)
+        .collect();
+    for group in &mut groups {
+        group.sort_unstable();
+    }
+    groups.sort_unstable();
+    groups
+}
 
 #[test]
 fn rejects_deep_binary_chains_before_collecting_any_functions() {
@@ -19,7 +34,7 @@ fn rejects_deep_binary_chains_before_collecting_any_functions() {
             assert!(diagnostics[0].1.contains("nesting budget"));
         }
     }
-    assert!(scanner.groups().is_empty());
+    assert!(exact_groups(&scanner).is_empty());
 }
 
 #[test]
@@ -59,7 +74,7 @@ fn wide_flat_literals_do_not_hide_unrelated_duplicates() {
         let source = format!("{literal}\ndef first(): return 42\ndef second(): return 42\n");
         assert!(scanner.add_file("wide.py", &source).is_empty());
         assert_eq!(
-            scanner.groups(),
+            exact_groups(&scanner),
             [vec![
                 ("wide.py".into(), 2, "first".into()),
                 ("wide.py".into(), 3, "second".into()),
@@ -103,7 +118,7 @@ fn nul_rejects_the_whole_file_at_the_first_physical_offending_line() {
             [(expected_line, "source contains a NUL byte".into())]
         );
     }
-    assert!(scanner.groups().is_empty());
+    assert!(exact_groups(&scanner).is_empty());
 }
 
 #[test]
@@ -117,7 +132,7 @@ fn reports_raw_identifier_spans_in_qualified_names() {
             .is_empty()
     );
     assert_eq!(
-        scanner.groups(),
+        exact_groups(&scanner),
         [vec![
             ("plain.py".into(), 2, "copy".into()),
             ("unicode.py".into(), 4, "Klass.ﬀactory.𝑓oo".into()),
@@ -148,7 +163,7 @@ fn equal_hashes_do_not_merge_different_keys() {
     let source = "def first(x):\n    return x + 1\ndef different(x):\n    return x + 2\ndef last(y):\n    return y + 1\n";
     assert!(scanner.add_file("collision.py", source).is_empty());
     assert_eq!(
-        scanner.groups(),
+        exact_groups(&scanner),
         [vec![
             ("collision.py".into(), 1, "first".into()),
             ("collision.py".into(), 5, "last".into()),

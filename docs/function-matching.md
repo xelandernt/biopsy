@@ -125,7 +125,13 @@ occurrences.
   The reported score is the minimum qualifying edge score in the component.
   Some member pairs may fall below the cutoff.
 
-Groups and their members are displayed in source-location order.
+The CLI sorts groups by descending priority. Priority is the smallest
+executable statement count among the definitions in the group multiplied by
+the reported similarity as a fraction. Statements inside loops and branches
+count. Standalone string literals and nested function or class definitions
+are excluded from the enclosing function's count. Priority ties use
+source-location order, as do the definitions within each group. Priority
+affects display order and does not change group membership.
 
 ## Performance
 

@@ -68,7 +68,10 @@ stay together, including when their group contains near matches.
   even if their own score is below the cutoff. The report shows the weakest
   qualifying link.
 
-Groups consisting entirely of exact copies show 100%. For details, see
+Groups consisting entirely of exact copies show 100%. Findings are sorted by
+priority, calculated by multiplying the smallest statement count in the group
+by its similarity as a fraction. Short matches still appear in the report.
+For details, see
 [how Biopsy matches Python functions](docs/function-matching.md).
 
 ## Check module size and cognitive complexity

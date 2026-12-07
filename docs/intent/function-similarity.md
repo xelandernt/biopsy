@@ -8,8 +8,9 @@
   Both accept `--clustering` to select `complete-linkage` (the default) or
   `connected-components`.
   `biopsy duplicates [path]` selects exact matches.
-- **Success** — Each finding displays a score and at least two matching
-  definitions. Each definition appears in at most one group, and exact copies
+- **Success** — Each finding displays a similarity score, a priority score,
+  and at least two matching definitions. Findings are sorted by descending
+  priority. Each definition appears in at most one group, and exact copies
   stay together. With complete linkage, every pair in a group meets the cutoff.
   Connected components allow members to match through a chain of qualifying
   links. A 100% scan reports [exact duplicate groups](duplicate-python-functions.md).

@@ -5,6 +5,7 @@ use std::collections::HashMap;
 use std::hash::{BuildHasher, RandomState};
 use std::sync::Arc;
 
+use ruff_python_ast::helpers::is_docstring_stmt;
 use ruff_python_ast::token::{Token, TokenKind};
 use ruff_python_ast::visitor::{self, Visitor};
 use ruff_python_ast::{self as ast, PythonVersion};
@@ -28,7 +29,11 @@ pub(super) enum ReviewCheck {
 }
 
 pub(super) type Occurrence = (Arc<str>, usize, String);
-pub(super) type SimilarityGroup = (u16, Vec<Occurrence>);
+pub(super) struct SimilarityGroup {
+    pub(super) score: u16,
+    pub(super) statements: usize,
+    pub(super) occurrences: Vec<Occurrence>,
+}
 
 pub(super) struct ScanChecks {
     pub(super) similarity: bool,
@@ -55,6 +60,7 @@ impl FileResult {
 struct Candidate {
     occurrences: Vec<Occurrence>,
     tokens: Option<Arc<[usize]>>,
+    statements: usize,
 }
 
 pub(super) struct Scanner<S = RandomState> {
@@ -200,6 +206,7 @@ impl<S: BuildHasher> Scanner<S> {
                                 .or_insert_with(|| Candidate {
                                     occurrences: Vec::new(),
                                     tokens: self.interner.is_some().then(|| tokens.into()),
+                                    statements: StatementCount::count(&definition.body),
                                 })
                                 .occurrences
                                 .push((Arc::clone(path), definition_line, qualified));
@@ -259,20 +266,6 @@ impl<S: BuildHasher> Scanner<S> {
         protocols::findings(&self.indexed_modules, structural, stdlib)
     }
 
-    pub(super) fn groups(&self) -> Vec<Vec<Occurrence>> {
-        let mut groups: Vec<_> = self
-            .by_key
-            .values()
-            .filter(|candidate| candidate.occurrences.len() > 1)
-            .map(|candidate| candidate.occurrences.clone())
-            .collect();
-        for group in &mut groups {
-            group.sort_unstable();
-        }
-        groups.sort_unstable_by(|a, b| a[0].cmp(&b[0]));
-        groups
-    }
-
     pub(super) fn similarity_groups<E>(
         &self,
         threshold: u8,
@@ -281,9 +274,14 @@ impl<S: BuildHasher> Scanner<S> {
     ) -> Result<Vec<SimilarityGroup>, E> {
         if self.interner.is_none() {
             return Ok(self
-                .groups()
-                .into_iter()
-                .map(|group| (10_000, group))
+                .by_key
+                .values()
+                .filter(|candidate| candidate.occurrences.len() > 1)
+                .map(|candidate| SimilarityGroup {
+                    score: 10_000,
+                    statements: candidate.statements,
+                    occurrences: candidate.occurrences.clone(),
+                })
                 .collect());
         }
         let mut candidates: Vec<_> = self
@@ -304,7 +302,7 @@ impl<S: BuildHasher> Scanner<S> {
             .into_iter()
             .map(|(_, _, candidate, tokens)| {
                 (
-                    candidate.occurrences.clone(),
+                    (candidate.statements, candidate.occurrences.clone()),
                     similarity::Profile::new(Arc::clone(tokens), threshold),
                 )
             })
@@ -313,18 +311,29 @@ impl<S: BuildHasher> Scanner<S> {
             .groups(algorithm, check_interrupt)?
             .into_iter()
             .map(|(score, members)| {
-                let occurrences = members
-                    .into_iter()
-                    .flat_map(|id| std::mem::take(&mut locations[id]))
-                    .collect();
-                (score, occurrences)
+                let mut statements = usize::MAX;
+                let mut occurrences = Vec::new();
+                for id in members {
+                    let (count, locations) = &mut locations[id];
+                    statements = statements.min(*count);
+                    occurrences.append(locations);
+                }
+                SimilarityGroup {
+                    score,
+                    statements,
+                    occurrences,
+                }
             })
             .collect();
         groups.extend(
             locations
                 .into_iter()
-                .filter(|group| group.len() > 1)
-                .map(|group| (10_000, group)),
+                .filter(|(_, group)| group.len() > 1)
+                .map(|(statements, occurrences)| SimilarityGroup {
+                    score: 10_000,
+                    statements,
+                    occurrences,
+                }),
         );
         Ok(groups)
     }
@@ -388,6 +397,31 @@ fn def_offset(definition: &ast::StmtFunctionDef, tokens: &[Token]) -> usize {
             || definition.start().to_usize(),
             |token| token.start().to_usize(),
         )
+}
+
+#[derive(Default)]
+struct StatementCount(usize);
+
+impl StatementCount {
+    fn count(body: &[ast::Stmt]) -> usize {
+        let mut count = Self::default();
+        count.visit_body(body);
+        count.0
+    }
+}
+
+impl<'a> Visitor<'a> for StatementCount {
+    fn visit_stmt(&mut self, stmt: &'a ast::Stmt) {
+        if matches!(stmt, ast::Stmt::ClassDef(_) | ast::Stmt::FunctionDef(_))
+            || is_docstring_stmt(stmt)
+        {
+            return;
+        }
+        self.0 += 1;
+        visitor::walk_stmt(self, stmt);
+    }
+
+    fn visit_expr(&mut self, _expr: &'a ast::Expr) {}
 }
 
 struct Collector<'a, F> {

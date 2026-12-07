@@ -6,6 +6,9 @@ The Rust scanner owns normalization, candidate selection, scoring, and
 clustering. Clustering works on distinct structural keys and their verified
 similarity scores. The scanner expands each group to source definitions at the
 PyO3 boundary, and the Python CLI handles display and exit status.
+The scanner counts body statements on the parsed syntax tree. The CLI
+combines the smallest count in each group with its similarity to rank the
+report.
 
 Complete linkage is the default because it applies the configured cutoff to
 every pair in a group. Connected components is available for reviewing broader

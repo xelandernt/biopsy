@@ -247,15 +247,24 @@ def _check(
         return _for_stream(f"  {display}:{line}: {_visible(name)}\n", sys.stdout)
 
     groups = session.similarity_groups(clustering)
-    for _, group in groups:
+    for _, _, group in groups:
         group.sort(key=occurrence_key)
-    groups.sort(key=lambda finding: occurrence_key(finding[1][0]))
-    for number, (score, group) in enumerate(groups, 1):
+    groups.sort(
+        key=lambda finding: (
+            -(finding[0] * finding[1]),
+            occurrence_key(finding[2][0]),
+        )
+    )
+    for number, (score, statements, group) in enumerate(groups, 1):
+        priority = score * statements / 10_000
         if score == 10_000:
-            print(f"Duplicate group {number} (100%):")
+            print(f"Duplicate group {number} (100%, priority {priority:.2f}):")
         else:
             label = "weakest link " if clustering == "connected-components" else ""
-            print(f"Similar group {number} ({label}{score // 100}.{score % 100:02d}%):")
+            print(
+                f"Similar group {number} ({label}{score // 100}.{score % 100:02d}%, "
+                f"priority {priority:.2f}):"
+            )
         sys.stdout.writelines(map(format_occurrence, group))
 
     if had_error:
