@@ -6,6 +6,7 @@ mod exception_fallback;
 mod key;
 mod loop_io;
 mod module_size;
+mod parse;
 mod protocols;
 mod scan;
 mod scope;

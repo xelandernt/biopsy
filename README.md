@@ -155,10 +155,10 @@ usage or scan errors. Findings from `exceptions` and `loops` exit
 go to stderr and take precedence over findings.
 
 The scanner targets Python source syntax through 3.14, independently of the
-interpreter running it. It reports a scan error for source that exceeds its
-nesting budget. The similarity check also reports errors for constructs it
-cannot resolve safely, such as lambdas in annotations. It is not a substitute
-for CPython's compiler checks.
+interpreter running it. It reports a scan error for source whose syntax tree is
+more than 256 levels deep. The similarity check also reports errors for
+constructs it cannot resolve safely, such as lambdas in annotations. It is not a
+substitute for CPython's compiler checks.
 
 See the [exact-duplicate release-wheel measurements](docs/benchmarks/duplicate-python-functions.md)
 for the benchmark setup and results.

@@ -37,3 +37,21 @@ Complete linkage keeps one pending merge per row. Merges only weaken or remove
 scores, so stale priorities can be refreshed when they reach the front of the
 queue. Sparse adjacency maps avoid allocating a full matrix for mostly unrelated
 definitions. Dense scans switch to two-byte matrix entries.
+
+## Nesting limit
+
+The scanner's visitors, and the code that frees a syntax tree, recurse once or
+more for each level. A deep enough tree would overflow the stack and end the
+process. All scanned code therefore goes through `src/parse.rs`, which accepts
+trees of up to 256 levels. The deepest of 12,878 files from ten open-source
+projects, the standard library, and installed packages has 41.
+
+The limit applies to the finished tree, because token counts also reject long
+flat code such as a list of a thousand calls. A tree over the limit is leaked,
+because freeing it is what overflows.
+
+Ruff's parser can overflow before there is a tree to measure. A token estimate
+with twice the limit rejects most such source first. It can also reject a single
+flat expression with more than 512 operators. Some malformed files with
+thousands of repetitions still overflow Ruff's parser, in Ruff's own command as
+well.
