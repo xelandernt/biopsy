@@ -21,6 +21,7 @@ for one command. The equivalent `uvx` forms are `uvx biopsy --help` and
 | [`protocols`](#protocols) | Finds classes that satisfy a protocol without inheriting from it. |
 | [`exceptions`](#advisory-checks) | Finds exception handlers that return the same empty literal as a normal path through the same `try` statement. |
 | `loops` | Finds [HTTP and SQL operations that depend on a loop variable](loop-io.md). |
+| `blocking` | Finds [blocking calls that async functions reach through synchronous helpers](async-blocking.md). |
 
 ## Options for all scans
 
@@ -174,8 +175,9 @@ notifications.py:8: ConsoleNotifier implicitly implements notifications.Notifier
 ## Advisory checks
 
 `exceptions` reports the locations of both returns. `loops` identifies the loop
-variable, the operation that uses it, and the relevant source locations. Both
-are separate from the default `check`.
+variable, the operation that uses it, and the relevant source locations.
+`blocking` identifies the async function, the helpers it goes through, and the
+blocking call. All three are separate from the default `check`.
 
 ### Same empty return on normal and exception paths
 
@@ -201,7 +203,9 @@ parse_ids.py:7: except ValueError returns [], which is also returned on a normal
 ```
 
 The advisory finding exits with status `0`. The
-[loop I/O examples](loop-io.md#examples) show the other advisory check.
+[loop I/O examples](loop-io.md#examples) and the
+[blocking call example](async-blocking.md#example) show the other advisory
+checks.
 
 ## Exit status
 

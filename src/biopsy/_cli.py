@@ -139,7 +139,7 @@ def _check(
         return 2
 
     module_root = target if stat.S_ISDIR(mode) else target.parent
-    index_modules = protocol_mode is not None or review == "loops"
+    index_modules = protocol_mode is not None or review in {"loops", "blocking"}
     if index_modules:
         module_root = module_root.absolute()
         while (
@@ -307,6 +307,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             "find shared empty returns on exception and normal paths",
         ),
         ("loops", "find per-item database or HTTP calls in loops"),
+        ("blocking", "find blocking calls that async functions reach via helpers"),
     ):
         scan = commands.add_parser(command, help=help_text, allow_abbrev=False)
         scan.add_argument(
@@ -390,7 +391,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         report_only=args.report_only,
         protocol_mode=args.protocol_mode,
         protocol_stdlib=args.protocol_stdlib,
-        review=args.command if args.command in {"exceptions", "loops"} else None,
+        review=args.command
+        if args.command in {"exceptions", "loops", "blocking"}
+        else None,
     )
 
 

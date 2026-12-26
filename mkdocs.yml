@@ -13,6 +13,7 @@ nav:
   - Quickstart: quickstart.md
   - CLI reference: cli.md
   - Per-item I/O in Python loops: loop-io.md
+  - Blocking calls in async functions: async-blocking.md
 
 extra_css:
   - stylesheets/palette.css
@@ -67,6 +68,7 @@ plugins:
         Command reference:
           - cli.md
           - loop-io.md
+          - async-blocking.md
 
 markdown_extensions:
   - admonition

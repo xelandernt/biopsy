@@ -1,11 +1,13 @@
 use pyo3::prelude::*;
 
+mod async_blocking;
 mod complexity;
 mod discovery;
 mod exception_fallback;
 mod key;
 mod loop_io;
 mod module_size;
+mod parse;
 mod protocols;
 mod scan;
 mod scope;
@@ -54,6 +56,7 @@ mod _native {
                 None => None,
                 Some("exceptions") => Some(ReviewCheck::ExceptionFallback),
                 Some("loops") => Some(ReviewCheck::LoopIo),
+                Some("blocking") => Some(ReviewCheck::AsyncBlocking),
                 Some(_) => {
                     return Err(pyo3::exceptions::PyValueError::new_err(
                         "unknown review check",

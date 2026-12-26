@@ -9,12 +9,11 @@ use ruff_python_ast::helpers::is_docstring_stmt;
 use ruff_python_ast::token::{Token, TokenKind};
 use ruff_python_ast::visitor::{self, Visitor};
 use ruff_python_ast::{self as ast, PythonVersion};
-use ruff_python_parser::lexer::lex;
-use ruff_python_parser::{Mode, ParseOptions, parse_unchecked};
+use ruff_python_parser::{Mode, ParseOptions};
 use ruff_text_size::Ranged;
 
 use crate::{
-    complexity, exception_fallback, key, loop_io, module_size, protocols,
+    async_blocking, complexity, exception_fallback, key, loop_io, module_size, parse, protocols,
     scope::ScopeIndex,
     similarity::{self, TokenInterner},
 };
@@ -26,6 +25,7 @@ pub(super) type ReviewFinding = ((String, usize), String, (String, usize));
 pub(super) enum ReviewCheck {
     ExceptionFallback,
     LoopIo,
+    AsyncBlocking,
 }
 
 pub(super) type Occurrence = (Arc<str>, usize, String);
@@ -136,23 +136,18 @@ impl<S: BuildHasher> Scanner<S> {
         } else {
             Cow::Borrowed(source)
         };
-        if exceeds_nesting_budget(&source) {
-            // Ruff 0.0.10's public lexer exposes kinds but not ranges. Newline
-            // tokens alone miss line breaks inside strings and explicit joins.
+        let options = ParseOptions::from(Mode::Module).with_target_version(PythonVersion::PY314);
+        let Some(parsed) = parse::parse(&source, options) else {
             return FileResult::with_diagnostics(vec![(
                 1,
                 "source exceeds the scanner's nesting budget".into(),
             )]);
-        }
+        };
         let newlines: Vec<_> = source
             .match_indices('\n')
             .map(|(offset, _)| offset)
             .collect();
         let line = |offset| newlines.partition_point(|&newline| newline < offset) + 1;
-        let parsed = parse_unchecked(
-            &source,
-            ParseOptions::from(Mode::Module).with_target_version(PythonVersion::PY314),
-        );
         let mut diagnostics: Vec<_> = parsed
             .errors()
             .iter()
@@ -250,8 +245,14 @@ impl<S: BuildHasher> Scanner<S> {
 
     pub(super) fn review_findings(&self) -> Vec<ReviewFinding> {
         let mut findings = self.review_findings.clone();
-        if matches!(self.review, Some(ReviewCheck::LoopIo)) {
-            findings.extend(loop_io::findings(&self.indexed_modules));
+        match self.review {
+            Some(ReviewCheck::LoopIo) => {
+                findings.extend(loop_io::findings(&self.indexed_modules));
+            }
+            Some(ReviewCheck::AsyncBlocking) => {
+                findings.extend(async_blocking::findings(&self.indexed_modules));
+            }
+            Some(ReviewCheck::ExceptionFallback) | None => {}
         }
         findings.sort_unstable();
         findings.dedup();
@@ -336,51 +337,6 @@ impl<S: BuildHasher> Scanner<S> {
                 }),
         );
         Ok(groups)
-    }
-}
-
-/// Apply a conservative structural budget *before* Ruff builds an AST. Its
-/// parser can build deep trees iteratively (e.g. `a + b + c + ...`), but even
-/// rejecting such a tree after parsing would recursively drop it. Ruff can
-/// also discard subtrees during error recovery, before handing us the AST.
-pub(super) fn exceeds_nesting_budget(source: &str) -> bool {
-    const BUDGET: usize = 256;
-    // Nested suites add AST levels even when their headers are on separate
-    // logical lines. Cover compound nodes and wrappers (e.g. `match`/`case`,
-    // `try`/handler, and `if`/`elif`) with room to spare.
-    const SUITE_COST: usize = 4;
-    let mut lexer = lex(source, Mode::Module);
-    let mut suite_cost: usize = 0;
-    let mut line_cost = 0;
-    loop {
-        match lexer.next_token() {
-            TokenKind::EndOfFile => return false,
-            TokenKind::Indent => suite_cost += SUITE_COST,
-            TokenKind::Dedent => suite_cost = suite_cost.saturating_sub(SUITE_COST),
-            TokenKind::Newline => line_cost = 0,
-            // Leaves and separators do not extend a chain. A colon separates
-            // fields of a construct whose opener, keyword, or suite already
-            // costs budget (dicts, slices, lambdas, format specs, blocks).
-            // Do not reset at commas or physical newlines: in a lambda
-            // header or during recovery they need not end the construct.
-            TokenKind::Name
-            | TokenKind::Int
-            | TokenKind::Float
-            | TokenKind::Complex
-            | TokenKind::String
-            | TokenKind::None
-            | TokenKind::True
-            | TokenKind::False
-            | TokenKind::Ellipsis
-            | TokenKind::Colon
-            | TokenKind::Comma
-            | TokenKind::Comment
-            | TokenKind::NonLogicalNewline => (),
-            _ => line_cost += 1,
-        }
-        if suite_cost + line_cost > BUDGET {
-            return true;
-        }
     }
 }
 

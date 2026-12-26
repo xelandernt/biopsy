@@ -10,8 +10,10 @@ use evidence::Evidence;
 
 use ruff_python_ast::visitor::{self, Visitor};
 use ruff_python_ast::{self as ast, Expr, Stmt};
-use ruff_python_parser::{Mode, ParseOptions, parse_expression, parse_unchecked};
+use ruff_python_parser::{Mode, ParseOptions, parse_unchecked};
 use ruff_text_size::Ranged;
+
+use crate::parse::parse;
 
 pub(super) type Finding = (String, usize, String, String, Option<(String, usize)>);
 
@@ -197,6 +199,15 @@ impl<'a> Index<'a> {
 
     pub(super) fn module(&self, scope: ScopeId) -> &'a Module {
         self.files[self.scopes[scope].file]
+    }
+
+    pub(super) fn functions(
+        &self,
+    ) -> impl Iterator<Item = (usize, ScopeId, &'a ast::StmtFunctionDef)> + '_ {
+        self.functions
+            .iter()
+            .enumerate()
+            .map(|(id, function)| (id, function.body_scope, function.node))
     }
 
     pub(super) fn plain_function(&self, id: usize) -> Option<(ScopeId, &'a ast::StmtFunctionDef)> {
@@ -676,11 +687,17 @@ fn bases(node: &ast::StmtClassDef) -> impl Iterator<Item = &Expr> {
 
 fn forward_reference(literal: &ast::ExprStringLiteral) -> Option<Expr> {
     let text = literal.value.to_str().trim();
-    if u32::try_from(text.len()).is_err() || super::scan::exceeds_nesting_budget(text) {
+    if u32::try_from(text.len()).is_err() {
         return None;
     }
-    let body = *parse_expression(text).ok()?.into_syntax().body;
-    (!matches!(body, Expr::StringLiteral(_))).then_some(body)
+    let parsed = parse(text, ParseOptions::from(Mode::Expression))?;
+    if parsed.has_invalid_syntax() {
+        return None;
+    }
+    match parsed.into_syntax() {
+        ast::Mod::Expression(node) if !node.body.is_string_literal_expr() => Some(*node.body),
+        _ => None,
+    }
 }
 
 fn expression_path(expr: &Expr) -> Option<String> {

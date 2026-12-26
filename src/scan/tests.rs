@@ -1,7 +1,7 @@
 use std::hash::{BuildHasherDefault, Hasher};
 
-use super::{Occurrence, Scanner};
-use crate::similarity::Algorithm;
+use super::{Occurrence, ReviewCheck, ScanChecks, Scanner};
+use crate::{protocols::Stdlib, similarity::Algorithm};
 
 fn exact_groups(scanner: &Scanner<impl std::hash::BuildHasher>) -> Vec<Vec<Occurrence>> {
     let mut groups: Vec<_> = scanner
@@ -51,6 +51,18 @@ fn rejects_deep_postfix_prefix_and_delimiter_nesting() {
             "lambda a=None, b=".repeat(depth),
             ": None".repeat(depth)
         ),
+        // Brackets hide the commas' role from the token check.
+        format!(
+            "[{}None{}]\n",
+            "lambda a=None, b=".repeat(depth),
+            ": None".repeat(depth)
+        ),
+        // Each call wraps the one inside it in a chain of its own.
+        format!(
+            "{}None{}\n",
+            "f(".repeat(100),
+            format!("){}", ".field".repeat(100)).repeat(100)
+        ),
     ] {
         let diagnostics = scanner.add_file("deep.py", &source);
         assert_eq!(diagnostics.len(), 1);
@@ -69,6 +81,10 @@ fn wide_flat_literals_do_not_hide_unrelated_duplicates() {
         format!("({}None)", "None, ".repeat(259)),
         format!("{}None", "None, ".repeat(259)),
         format!("[{}]", "True, False, ..., ".repeat(100)),
+        format!("[{}]", "path('a/', views.a, name='a'), ".repeat(1_000)),
+        format!("[{}]", "{'a': [1, -2], 'b': (c.d or e)}, ".repeat(1_000)),
+        format!("({})", "f'{a.b}: {c[0]}' ".repeat(300)),
+        format!("{}None", "name = ".repeat(1_000)),
     ] {
         let mut scanner = Scanner::default();
         let source = format!("{literal}\ndef first(): return 42\ndef second(): return 42\n");
@@ -87,11 +103,11 @@ fn wide_flat_literals_do_not_hide_unrelated_duplicates() {
 fn bounds_nested_suites_but_not_wide_literal_lists_or_long_files() {
     let mut scanner = Scanner::default();
     let mut nested = String::new();
-    for depth in 0..100 {
+    for depth in 0..300 {
         nested.push_str(&" ".repeat(depth));
         nested.push_str("if True:\n");
     }
-    nested.push_str(&" ".repeat(100));
+    nested.push_str(&" ".repeat(300));
     nested.push_str("pass\n");
     let diagnostics = scanner.add_file("nested.py", &nested);
     assert_eq!(diagnostics.len(), 1);
@@ -99,6 +115,63 @@ fn bounds_nested_suites_but_not_wide_literal_lists_or_long_files() {
 
     let wide = format!("[{}]\n{}", "1, ".repeat(10_000), "pass\n".repeat(10_000));
     assert!(scanner.add_file("wide.py", &wide).is_empty());
+}
+
+#[test]
+fn rejects_deep_code_that_only_error_recovery_reaches() {
+    // The lexer reads the rest of the file as one unclosed string. Ruff's
+    // parser ends the f-string at those quotes and parses what follows.
+    let source = format!("x = f\"\"\"{{\"\"\"\ny = 1{}\n", " + 1".repeat(200_000));
+    let diagnostics = Scanner::default().add_file("hidden.py", &source);
+    assert_eq!(diagnostics.len(), 1);
+    assert!(diagnostics[0].1.contains("nesting budget"));
+}
+
+#[test]
+fn every_check_handles_the_deepest_accepted_nesting() {
+    // Tests run in threads with a 2 MiB stack. The main thread usually has more.
+    let bodies: [fn(usize) -> String; 6] = [
+        |depth| format!(" {}a{}", "f(".repeat(depth), ")".repeat(depth)),
+        |depth| format!(" a{}", ".b".repeat(depth)),
+        |depth| format!(" a{}", " + 1".repeat(depth)),
+        |depth| format!(" {}a{}", "[b for b in ".repeat(depth), "]".repeat(depth)),
+        |depth| format!(" {}a{}", "lambda b=".repeat(depth), ": b".repeat(depth)),
+        |depth| {
+            let mut body: String = (1..=depth)
+                .map(|indent| format!("{}if a:\n", " ".repeat(indent)))
+                .collect();
+            body.push_str(&" ".repeat(depth + 1));
+            body + "pass"
+        },
+    ];
+    for body in bodies {
+        let accepted = |depth, review| {
+            let body = body(depth);
+            let source = format!("def helper(a):\n{body}\nasync def example(a):\n{body}\n");
+            let mut scanner = Scanner::new(true).with_review(review);
+            let result = scanner.check_file(
+                "nested.py",
+                &source,
+                ScanChecks {
+                    similarity: true,
+                    module_size: true,
+                    complexity: true,
+                },
+                Some(("nested", false)),
+            );
+            scanner.review_findings();
+            scanner.protocol_findings(true, Stdlib::All);
+            result.diagnostics.is_empty()
+        };
+        let deepest = (1..=256).rev().find(|&depth| accepted(depth, None));
+        for review in [
+            ReviewCheck::ExceptionFallback,
+            ReviewCheck::LoopIo,
+            ReviewCheck::AsyncBlocking,
+        ] {
+            assert!(accepted(deepest.unwrap(), Some(review)));
+        }
+    }
 }
 
 #[test]

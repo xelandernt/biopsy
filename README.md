@@ -20,6 +20,7 @@ uv run biopsy complexity src/ --max-complexity 12
 uv run biopsy protocols src/
 uv run biopsy exceptions src/
 uv run biopsy loops src/
+uv run biopsy blocking src/
 uv run biopsy check src/ --report-only
 uv run --project /path/to/biopsy biopsy check /path/to/another/project
 ```
@@ -42,6 +43,14 @@ locations. Use this advisory command separately from `check`. Findings exit
 `loops` traces loop variables into supported HTTP requests and SQL execution
 calls. Use it as a separate advisory command. See the [supported APIs and
 examples](docs/loop-io.md).
+
+## Review blocking calls in async functions
+
+`blocking` reports async functions that reach a blocking call, such as
+`requests.get()` or `subprocess.run()`, through synchronous helpers. Ruff's
+`ASYNC` rules cover the calls an async function makes directly. Use it as a
+separate advisory command. See the [recognized calls and an
+example](docs/async-blocking.md).
 
 ## Find similar and duplicate functions
 
@@ -149,16 +158,16 @@ Git's global excludes, or `.git/info/exclude`. If an ignore pattern cannot be
 matched safely, Biopsy reports a scan error rather than silently skipping files.
 
 Exit status is `0` for a clean scan (including no Python files) and `2` for
-usage or scan errors. Findings from `exceptions` and `loops` exit
+usage or scan errors. Findings from `exceptions`, `loops`, and `blocking` exit
 `0`. Other findings exit `1` by default. Any scan command accepts
 `--report-only` to print findings and exit `0` after a successful scan. Errors
 go to stderr and take precedence over findings.
 
 The scanner targets Python source syntax through 3.14, independently of the
-interpreter running it. It reports a scan error for source that exceeds its
-nesting budget. The similarity check also reports errors for constructs it
-cannot resolve safely, such as lambdas in annotations. It is not a substitute
-for CPython's compiler checks.
+interpreter running it. It reports a scan error for source whose syntax tree is
+more than 256 levels deep. The similarity check also reports errors for
+constructs it cannot resolve safely, such as lambdas in annotations. It is not a
+substitute for CPython's compiler checks.
 
 See the [exact-duplicate release-wheel measurements](docs/benchmarks/duplicate-python-functions.md)
 for the benchmark setup and results.

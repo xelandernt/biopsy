@@ -15,6 +15,12 @@ When adding a signature, update the [supported API table](docs/loop-io.md)
 and add a triggering example and a nearby example that should produce no
 finding. A Rust test compares the table with the registry.
 
+The calls that `blocking` recognizes live in
+[`src/async_blocking.rs`](src/async_blocking.rs). A Rust test compares them with
+the [table of recognized calls](docs/async-blocking.md). Only add calls that
+Ruff's `ASYNC` rules report when an async function makes them directly, because
+Biopsy leaves those findings to Ruff.
+
 ## Cargo autofix in SHA-256 Git checkouts
 
 `just lint` runs `cargo clippy --fix`. Cargo checks for a version control
