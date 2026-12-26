@@ -201,6 +201,15 @@ impl<'a> Index<'a> {
         self.files[self.scopes[scope].file]
     }
 
+    pub(super) fn functions(
+        &self,
+    ) -> impl Iterator<Item = (usize, ScopeId, &'a ast::StmtFunctionDef)> + '_ {
+        self.functions
+            .iter()
+            .enumerate()
+            .map(|(id, function)| (id, function.body_scope, function.node))
+    }
+
     pub(super) fn plain_function(&self, id: usize) -> Option<(ScopeId, &'a ast::StmtFunctionDef)> {
         let function = &self.functions[id];
         (!matches!(self.scopes[function.scope].kind, ScopeKind::Class)

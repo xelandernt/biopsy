@@ -13,7 +13,7 @@ use ruff_python_parser::{Mode, ParseOptions};
 use ruff_text_size::Ranged;
 
 use crate::{
-    complexity, exception_fallback, key, loop_io, module_size, parse, protocols,
+    async_blocking, complexity, exception_fallback, key, loop_io, module_size, parse, protocols,
     scope::ScopeIndex,
     similarity::{self, TokenInterner},
 };
@@ -25,6 +25,7 @@ pub(super) type ReviewFinding = ((String, usize), String, (String, usize));
 pub(super) enum ReviewCheck {
     ExceptionFallback,
     LoopIo,
+    AsyncBlocking,
 }
 
 pub(super) type Occurrence = (Arc<str>, usize, String);
@@ -244,8 +245,14 @@ impl<S: BuildHasher> Scanner<S> {
 
     pub(super) fn review_findings(&self) -> Vec<ReviewFinding> {
         let mut findings = self.review_findings.clone();
-        if matches!(self.review, Some(ReviewCheck::LoopIo)) {
-            findings.extend(loop_io::findings(&self.indexed_modules));
+        match self.review {
+            Some(ReviewCheck::LoopIo) => {
+                findings.extend(loop_io::findings(&self.indexed_modules));
+            }
+            Some(ReviewCheck::AsyncBlocking) => {
+                findings.extend(async_blocking::findings(&self.indexed_modules));
+            }
+            Some(ReviewCheck::ExceptionFallback) | None => {}
         }
         findings.sort_unstable();
         findings.dedup();

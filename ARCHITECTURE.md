@@ -55,3 +55,18 @@ with twice the limit rejects most such source first. It can also reject a single
 flat expression with more than 512 operators. Some malformed files with
 thousands of repetitions still overflow Ruff's parser, in Ruff's own command as
 well.
+
+## Blocking calls in async functions
+
+`blocking`, `loops`, and `protocols` share the name index in `src/protocols.rs`.
+A name with several possible meanings stays unresolved, so these checks miss a
+finding rather than guess.
+
+The search for blocking calls runs backwards. It marks the helpers that block
+directly and then goes to their callers, up to three helpers in total. This reads
+each function once, however many async functions there are. On ten open-source
+projects, a limit of 20 helpers found nothing more.
+
+Findings are advisory because a short stall can be acceptable, for example while
+a program starts. Direct calls are left to Ruff's `ASYNC` rules.
+[Project intent](docs/intent/async-blocking.md) · [Recognized calls](docs/async-blocking.md)

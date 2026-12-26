@@ -164,7 +164,11 @@ fn every_check_handles_the_deepest_accepted_nesting() {
             result.diagnostics.is_empty()
         };
         let deepest = (1..=256).rev().find(|&depth| accepted(depth, None));
-        for review in [ReviewCheck::ExceptionFallback, ReviewCheck::LoopIo] {
+        for review in [
+            ReviewCheck::ExceptionFallback,
+            ReviewCheck::LoopIo,
+            ReviewCheck::AsyncBlocking,
+        ] {
             assert!(accepted(deepest.unwrap(), Some(review)));
         }
     }
